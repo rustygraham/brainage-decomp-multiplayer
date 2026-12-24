@@ -57,7 +57,7 @@ const store = {
 
 /* ---------------------------------------------------------------- constants */
 // Fallback GitHub URL used when running locally; auto-derived when hosted on *.github.io.
-const DEFAULT_GITHUB_URL = "https://github.com/";
+const DEFAULT_GITHUB_URL = "https://github.com/rustygraham/brainage-decomp-multiplayer";
 
 const DB_NAME = "brainage-web-byor-v1";
 const DB_STORE = "blobs";

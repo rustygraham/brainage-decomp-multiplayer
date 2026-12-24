@@ -958,8 +958,7 @@ h1, h2, h3, p { margin: 0; }
   font-family: var(--font-round); font-weight: 800; font-size: 15px;
   letter-spacing: -.01em; color: var(--ink-3);
 }
-[data-gate="open"] .qb-hold-wrap--sound,
-[data-gate="open"] .hand-btn-wrap { display: none; }
+[data-gate="open"] .player-chrome { display: none; }
 
 /* float (tablet/desktop): compact floating pill top-left */
 [data-mode="float"] .player-chrome {
