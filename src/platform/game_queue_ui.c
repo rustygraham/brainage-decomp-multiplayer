@@ -358,10 +358,46 @@ static int current_tab_width(int totalWaiting) {
     return 22;
 }
 
+static int title_tab_width(int totalWaiting) {
+    int tabW = current_tab_width(totalWaiting);
+    int w;
+    if (g_q.phase == QUI_PHASE_MATCH_FOUND) {
+        char secStr[16];
+        int sec = g_q.autoDeclineSec > 0 ? g_q.autoDeclineSec : 1;
+        snprintf(secStr, sizeof(secStr), "JOIN %ds", sec);
+        w = tabW + WebUi_MeasureTextShared(secStr) + 8;
+    } else if (g_q.phase == QUI_PHASE_MISSED) {
+        w = tabW + WebUi_MeasureTextShared("Missed") + 8;
+    } else if (g_q.phase == QUI_PHASE_QUEUED || g_q.phase == QUI_PHASE_CONNECTING) {
+        char modeStr[12];
+        char timeStr[12];
+        snprintf(modeStr, sizeof(modeStr), "x%d", g_q.questionCount);
+        if (g_q.phase == QUI_PHASE_CONNECTING) {
+            snprintf(timeStr, sizeof(timeStr), "...");
+        } else {
+            format_elapsed(g_q.elapsedSec, timeStr, sizeof(timeStr));
+        }
+        w = tabW + WebUi_MeasureTextShared(modeStr) + 5 + WebUi_MeasureTextShared(timeStr) + 8;
+    } else if (totalWaiting >= 1) {
+        w = tabW + WebUi_MeasureTextShared("Queue") + 8;
+    } else {
+        /* "Queue" + 6px + 12px 3-bar signal */
+        w = 6 + WebUi_MeasureTextShared("Queue") + 6 + 12 + 8;
+    }
+    if (w < 76) w = 76;
+    if (w > 104) w = 104;
+    return w;
+}
+
 static int get_toggle_rect_for_anchor(int anchor, int *x, int *y, int *w, int *h) {
     if (anchor == ANCHOR_TITLE_HEADER) {
-        /* x=92..188 mirrors MENU's 4px left margin cleanly */
-        *x = Q_TITLE_X; *y = Q_TITLE_Y; *w = Q_TITLE_W; *h = Q_PILL_H;
+        int onlineOk = -1;
+        int waits[3] = { 0, 0, 0 };
+        uint32_t qVer = 0;
+        int tw;
+        WebNet_GetQueueCounts(&onlineOk, waits, &qVer);
+        tw = title_tab_width((onlineOk == 1) ? (waits[0] + waits[1] + waits[2]) : 0);
+        *x = 192 - tw; *y = Q_TITLE_Y; *w = tw; *h = Q_PILL_H;
         return 1;
     }
     if (anchor == ANCHOR_RIGHT_TAB) {
@@ -392,11 +428,13 @@ typedef struct DrawCtx {
     int      clipMaxX;
     int      clipMinY;
     int      clipMaxY;
+    int      alpha256; /* 0 or >=256 = opaque; 1..255 = alpha blend over existing pixel */
 } DrawCtx;
 
-static inline void fb_put_px(uint8_t *fb, int px, int py, uint16_t rgb555) {
+static inline void fb_put_px_alpha(uint8_t *fb, int px, int py, uint16_t rgb555, int alpha256) {
     int dx, dy;
     uint32_t *dst;
+    uint32_t rgba;
     if (!fb || px < 0 || px >= 192 || py < 0 || py >= 256) return;
     if (g_IsLeftHanded != 0) {
         dx = py;
@@ -406,7 +444,18 @@ static inline void fb_put_px(uint8_t *fb, int px, int py, uint16_t rgb555) {
         dy = px;
     }
     dst = (uint32_t *)fb;
-    dst[dy * 256 + dx] = q_rgb555_to_rgba(rgb555);
+    rgba = q_rgb555_to_rgba(rgb555);
+    if (alpha256 <= 0 || alpha256 >= 256) {
+        dst[dy * 256 + dx] = rgba;
+    } else {
+        uint32_t bg = dst[dy * 256 + dx];
+        uint32_t inv = (uint32_t)(256 - alpha256);
+        uint32_t a   = (uint32_t)alpha256;
+        uint32_t r = (((rgba & 0xFFu) * a) + ((bg & 0xFFu) * inv)) >> 8;
+        uint32_t g = ((((rgba >> 8) & 0xFFu) * a) + (((bg >> 8) & 0xFFu) * inv)) >> 8;
+        uint32_t b = ((((rgba >> 16) & 0xFFu) * a) + (((bg >> 16) & 0xFFu) * inv)) >> 8;
+        dst[dy * 256 + dx] = r | (g << 8) | (b << 16) | 0xFF000000u;
+    }
 }
 
 static inline void q_put_px_ctx(DrawCtx *dc, int isMain, int px, int py, uint16_t rgb555) {
@@ -414,7 +463,7 @@ static inline void q_put_px_ctx(DrawCtx *dc, int isMain, int px, int py, uint16_
         (px < dc->clipMinX || px > dc->clipMaxX || py < dc->clipMinY || py > dc->clipMaxY)) {
         return;
     }
-    fb_put_px(isMain ? dc->fbMain : dc->fbSub, px, py, rgb555);
+    fb_put_px_alpha(isMain ? dc->fbMain : dc->fbSub, px, py, rgb555, dc->alpha256);
 }
 
 static void q_fill_rect(DrawCtx *dc, int isMain, int x, int y, int w, int h, uint16_t c) {
@@ -617,7 +666,36 @@ static void q_draw_mini_pill(DrawCtx *dc, int isMain, int x, int y, int w, int h
     q_fill_rect(dc, isMain, x + 1, y + 2, w - 2, h - 4, fill);
 }
 
-/* ---- Rendering: Unified Rounded Queue Pill (Title Button <-> Right-Edge Tab) ---- */
+/* 100% left/right AND top/bottom symmetrical 5x13 parentheses modeled on the
+ * crisp top-right curve of general_eu_14.NFTR (row r == row 12-r; '(' mirrors ')'). */
+static void q_draw_sym_paren(DrawCtx *dc, int isMain, int x, int y, int isRight,
+                             const uint8_t ramp[4]) {
+    static const uint8_t kRightParen[13][5] = {
+        { 3, 3, 0, 0, 0 },
+        { 0, 2, 3, 0, 0 },
+        { 0, 0, 2, 3, 0 },
+        { 0, 0, 1, 3, 2 },
+        { 0, 0, 0, 3, 3 },
+        { 0, 0, 0, 3, 3 },
+        { 0, 0, 0, 3, 3 },
+        { 0, 0, 0, 3, 3 },
+        { 0, 0, 0, 3, 3 },
+        { 0, 0, 1, 3, 2 },
+        { 0, 0, 2, 3, 0 },
+        { 0, 2, 3, 0, 0 },
+        { 3, 3, 0, 0, 0 }
+    };
+    int r, c;
+    for (r = 0; r < 13; r++) {
+        for (c = 0; c < 5; c++) {
+            uint8_t lvl = isRight ? kRightParen[r][c] : kRightParen[r][4 - c];
+            if (lvl == 0) continue;
+            q_put_px_ctx(dc, isMain, x + c, y + r, g_txt_pal[ramp[lvl]]);
+        }
+    }
+}
+
+/* ---- Rendering: Unified Rigid-Body Right-Edge Queue Tab ---- */
 
 static void render_queue_pill_colors(int onlineOk, int totalWaiting, int pulse,
                                      uint16_t *outFill, uint16_t *outBorder,
@@ -646,8 +724,12 @@ static void render_queue_pill_colors(int onlineOk, int totalWaiting, int pulse,
     }
 }
 
-static void render_title_pill_content(DrawCtx *dc, int x, int y, int w, int h,
-                                      int onlineOk, int totalWaiting, int oy) {
+/* Single rigid-body tab content: the compact docked badge sits permanently at the left
+ * end of the tab (x..x+tabW), and the Title suffix sits cleanly to its right (x+tabW..)
+ * so sliding the tab straight right into x=192 naturally hides the suffix off-screen! */
+static void render_rigid_tab_content(DrawCtx *dc, int x, int y, int h, int tabW,
+                                     int onlineOk, int totalWaiting,
+                                     const uint8_t *txtRamp, int pulse, int oy) {
     int capH = WebUi_GetCapHeightShared();
     int pyTop = y + oy + (h - capH) / 2;
     int baseY = pyTop + capH;
@@ -655,87 +737,21 @@ static void render_title_pill_content(DrawCtx *dc, int x, int y, int w, int h,
     if (g_q.phase == QUI_PHASE_MATCH_FOUND) {
         char label[20];
         int sec = g_q.autoDeclineSec > 0 ? g_q.autoDeclineSec : 1;
-        snprintf(label, sizeof(label), "JOIN %ds!", sec);
-        WebUi_DrawTextCenteredShared(q_nftr_set_px, dc, x, y + oy, w, h, label, QR_WHITE);
+        /* Docked left part: optically centered '!' inside [x+3 .. x+tabW] */
+        WebUi_DrawSingleGlyphOpticallyCenteredShared(q_nftr_set_px, dc,
+                                                     x + 3, y + oy, tabW - 3, h,
+                                                     '!', txtRamp);
+        /* Title suffix at x + tabW: slides physically off-screen past x=192 when docked! */
+        snprintf(label, sizeof(label), "JOIN %ds", sec);
+        WebUi_DrawTextShared(q_nftr_set_px, dc, x + tabW, pyTop, label, txtRamp);
         return;
     }
 
     if (g_q.phase == QUI_PHASE_MISSED) {
-        WebUi_DrawTextCenteredShared(q_nftr_set_px, dc, x, y + oy, w, h, "! Missed", QR_RED);
-        return;
-    }
-
-    if (g_q.phase == QUI_PHASE_QUEUED || g_q.phase == QUI_PHASE_CONNECTING) {
-        char modeStr[12];
-        char timeStr[12];
-        int mw, tw, totalW, cx;
-        int bars = 1 + (int)((g_q.animTick / 16u) % 3u);
-        snprintf(modeStr, sizeof(modeStr), "x%d", g_q.questionCount);
-        if (g_q.phase == QUI_PHASE_CONNECTING) {
-            snprintf(timeStr, sizeof(timeStr), "...");
-        } else {
-            format_elapsed(g_q.elapsedSec, timeStr, sizeof(timeStr));
-        }
-        mw = WebUi_MeasureTextShared(modeStr);
-        tw = WebUi_MeasureTextShared(timeStr);
-        totalW = 12 + 5 + mw + 6 + tw;
-        cx = x + (w - totalW) / 2;
-        q_draw_signal(dc, 0, cx, baseY - 10, bars, q_rgb(255, 255, 255), q_rgb(148, 224, 178));
-        WebUi_DrawTextShared(q_nftr_set_px, dc, cx + 17, pyTop, modeStr, QR_WHITE);
-        WebUi_DrawTextShared(q_nftr_set_px, dc, cx + 17 + mw + 6, pyTop, timeStr, QR_WHITE);
-        return;
-    }
-
-    if (totalWaiting >= 1) {
-        /* Consistent "<count> [person]" order matching the docked right-edge tab! */
-        char cntStr[8];
-        int qw, cw, iconW, gapAfterQ, gapBeforeIcon, totalW, cx;
-        snprintf(cntStr, sizeof(cntStr), "%d", totalWaiting);
-        qw = WebUi_MeasureTextShared("Queue");
-        cw = WebUi_MeasureTextShared(cntStr);
-        iconW = (totalWaiting >= 2) ? 13 : 9;
-        gapAfterQ = 6;
-        gapBeforeIcon = 3;
-        totalW = qw + gapAfterQ + cw + gapBeforeIcon + iconW;
-        cx = x + (w - totalW) / 2;
-
-        WebUi_DrawTextShared(q_nftr_set_px, dc, cx, pyTop, "Queue", QR_WHITE);
-        WebUi_DrawTextShared(q_nftr_set_px, dc, cx + qw + gapAfterQ, pyTop, cntStr, QR_WHITE);
-        if (totalWaiting >= 2) {
-            q_draw_person_multi(dc, 0, cx + qw + gapAfterQ + cw + gapBeforeIcon, baseY - 11,
-                                q_rgb(255, 255, 255), q_rgb(186, 242, 206));
-        } else {
-            q_draw_person_one(dc, 0, cx + qw + gapAfterQ + cw + gapBeforeIcon, baseY - 11,
-                              q_rgb(255, 255, 255));
-        }
-        return;
-    }
-
-    /* Idle, 0 waiting: 3-bar signal + "Queue" */
-    {
-        int qw = WebUi_MeasureTextShared("Queue");
-        int totalW = 12 + 6 + qw;
-        int cx = x + (w - totalW) / 2;
-        uint16_t sigLit = (onlineOk == 0) ? q_rgb(150, 162, 156) : q_rgb(16, 162, 78);
-        uint16_t sigDim = q_rgb(189, 204, 196);
-        const uint8_t *ramp = (onlineOk == 0) ? QR_MUTED : QR_GREEN;
-        q_draw_signal(dc, 0, cx, baseY - 10, (onlineOk == 0) ? 0 : 3, sigLit, sigDim);
-        WebUi_DrawTextShared(q_nftr_set_px, dc, cx + 18, pyTop, "Queue", ramp);
-    }
-}
-
-static void render_tab_pill_content(DrawCtx *dc, int x, int y, int visW, int h,
-                                    int totalWaiting, const uint8_t *txtRamp,
-                                    int pulse, int oy) {
-    int capH = WebUi_GetCapHeightShared();
-    int pyTop = y + oy + (h - capH) / 2;
-    int baseY = pyTop + capH;
-
-    if (g_q.phase == QUI_PHASE_MATCH_FOUND || g_q.phase == QUI_PHASE_MISSED) {
-        /* True optical H + V centering of '!' inside the visible tab interior */
         WebUi_DrawSingleGlyphOpticallyCenteredShared(q_nftr_set_px, dc,
-                                                     x + 3, y + oy, visW - 3, h,
+                                                     x + 3, y + oy, tabW - 3, h,
                                                      '!', txtRamp);
+        WebUi_DrawTextShared(q_nftr_set_px, dc, x + tabW, pyTop, "Missed", txtRamp);
         return;
     }
 
@@ -743,33 +759,73 @@ static void render_tab_pill_content(DrawCtx *dc, int x, int y, int visW, int h,
         int cnt = right_tab_display_count(totalWaiting);
         if (cnt > 0) {
             char cntStr[8];
-            int numW, iconW, contentW, cx;
+            int numW;
             snprintf(cntStr, sizeof(cntStr), "%d", cnt);
             numW = WebUi_MeasureTextShared(cntStr);
-            iconW = (cnt >= 2) ? 13 : 9;
-            contentW = numW + 3 + iconW;
-            /* Optically centered inside the visible face (3px rounded border+rim on left, flush right) */
-            cx = x + 3 + ((visW - 3) - contentW) / 2;
-            WebUi_DrawTextShared(q_nftr_set_px, dc, cx, pyTop, cntStr, txtRamp);
+
+            /* Docked left part at x+7: "<N>" + 3px + [person(s) icon] */
+            WebUi_DrawTextShared(q_nftr_set_px, dc, x + 7, pyTop, cntStr, txtRamp);
             if (cnt >= 2) {
-                q_draw_person_multi(dc, 0, cx + numW + 3, baseY - 11,
+                q_draw_person_multi(dc, 0, x + 7 + numW + 3, baseY - 11,
                                     q_rgb(255, 255, 255), q_rgb(186, 242, 206));
             } else {
-                q_draw_person_one(dc, 0, cx + numW + 3, baseY - 11, q_rgb(255, 255, 255));
+                q_draw_person_one(dc, 0, x + 7 + numW + 3, baseY - 11, q_rgb(255, 255, 255));
             }
-            /* Subtle live searching indicator dot in top-left face when user is actively queued */
+
+            /* Subtle live pulse dot in top-left face when user is actively queued */
             if ((g_q.phase == QUI_PHASE_QUEUED || g_q.phase == QUI_PHASE_CONNECTING) && pulse) {
                 q_fill_rect(dc, 0, x + 5, y + 4 + oy, 2, 2, q_rgb(255, 242, 148));
+            }
+
+            /* Title suffix at x + tabW: slides 100% physically off-screen past x=192 when docked! */
+            if (g_q.phase == QUI_PHASE_QUEUED || g_q.phase == QUI_PHASE_CONNECTING) {
+                char modeStr[12];
+                char timeStr[12];
+                int mw;
+                snprintf(modeStr, sizeof(modeStr), "x%d", g_q.questionCount);
+                if (g_q.phase == QUI_PHASE_CONNECTING) {
+                    snprintf(timeStr, sizeof(timeStr), "...");
+                } else {
+                    format_elapsed(g_q.elapsedSec, timeStr, sizeof(timeStr));
+                }
+                mw = WebUi_MeasureTextShared(modeStr);
+                WebUi_DrawTextShared(q_nftr_set_px, dc, x + tabW, pyTop, modeStr, txtRamp);
+                WebUi_DrawTextShared(q_nftr_set_px, dc, x + tabW + mw + 5, pyTop, timeStr, txtRamp);
+            } else {
+                WebUi_DrawTextShared(q_nftr_set_px, dc, x + tabW, pyTop, "Queue", txtRamp);
             }
             return;
         }
     }
 
-    /* Idle, 0 waiting: crisp 'Q' centered inside the visible tab face */
-    WebUi_DrawTextCenteredShared(q_nftr_set_px, dc, x + 2, y + oy, visW - 2, h, "Q", txtRamp);
+    /* Idle, 0 waiting: 'Q' stays 100% rigidly anchored at x+6 while "ueue" + [signal]
+     * slide rigidly right and softly dissolve over slidePhase 8..18 before reaching x=192! */
+    {
+        int qw = WebUi_MeasureTextShared("Queue");
+        int ueW = WebUi_MeasureTextShared("ueue");
+        int advQ = qw - ueW;
+        int suffixAlpha = 256;
+        uint16_t sigLit = (onlineOk == 0) ? q_rgb(150, 162, 156) : q_rgb(16, 162, 78);
+        uint16_t sigDim = q_rgb(189, 204, 196);
+
+        /* Always crisp opaque 'Q' at x+6 (lands optically centered inside 22px docked tab) */
+        WebUi_DrawTextShared(q_nftr_set_px, dc, x + 6, pyTop, "Q", txtRamp);
+
+        if (g_q.slidePhase >= 18) {
+            suffixAlpha = 0;
+        } else if (g_q.slidePhase > 8) {
+            suffixAlpha = ((18 - g_q.slidePhase) * 256) / 10;
+        }
+        if (suffixAlpha > 0) {
+            dc->alpha256 = suffixAlpha;
+            WebUi_DrawTextShared(q_nftr_set_px, dc, x + 6 + advQ, pyTop, "ueue", txtRamp);
+            q_draw_signal(dc, 0, x + 6 + qw + 6, baseY - 10, (onlineOk == 0) ? 0 : 3, sigLit, sigDim);
+            dc->alpha256 = 0;
+        }
+    }
 }
 
-/* ---- Rendering: Closed-State Animated Toggle + Main Reading-Page Strip ---- */
+/* ---- Rendering: Closed-State Rigid-Body Sliding Tab + Main Reading-Page Strip ---- */
 
 static void render_closed_indicator(DrawCtx *dc, int anchor) {
     int pulse = ((g_q.animTick / 18u) & 1u) != 0u;
@@ -781,22 +837,22 @@ static void render_closed_indicator(DrawCtx *dc, int anchor) {
     WebNet_GetQueueCounts(&onlineOk, waits, &qVer);
     totalWaiting = (onlineOk == 1) ? (waits[0] + waits[1] + waits[2]) : 0;
 
-    /* Single continuous slide-and-morph animation (slidePhase 0..Q_SLIDE_MAX):
-     *   0          : Full rounded Queue button on Title orange header (x=92..188, y=3, h=25)
-     *   1..27      : Smoothly slides straight right & narrows while right edge tucks past x=192
-     *   Q_SLIDE_MAX: Docked rounded right-edge tab (x=192-tabW..192, y=g_q.tabY, h=25) */
+    /* Pure rigid-body right-edge tab matching Quick Play / Daily Training / Sudoku / Calc. Battle:
+     *   0          : Extended right-edge tab on Title orange header (x=192-titleW..192, y=3, h=25)
+     *   1..27      : Slides rigidly straight right off the screen edge (no shrinking or reshaping!)
+     *   Q_SLIDE_MAX: Docked right-edge tab (x=192-tabW..192, y=g_q.tabY, h=25) */
     if (anchor == ANCHOR_TITLE_HEADER || (anchor == ANCHOR_RIGHT_TAB && g_q.tabInGame)) {
+        int titleW = title_tab_width(totalWaiting);
         int tabW = current_tab_width(totalWaiting);
+        int startX = 192 - titleW;
         int dockX = 192 - tabW;
         int dockY = clamp_tab_y(g_q.tabY);
         int ease = ease_in_out_slide(g_q.slidePhase);
-        int curX = Q_TITLE_X + (((dockX - Q_TITLE_X) * ease) / 256);
-        int curR = (Q_TITLE_X + Q_TITLE_W) + ((((192 + 6) - (Q_TITLE_X + Q_TITLE_W)) * ease) / 256);
-        int curW = curR - curX;
+        int curX = startX + (((dockX - startX) * ease) / 256);
+        int curW = (192 - curX) + 6; /* Always extends flush past x=192, identical to Main Menu tabs */
         int curY = Q_TITLE_Y + (((dockY - Q_TITLE_Y) * ease) / 256);
-        int visRight = (curR < 192) ? curR : 192;
-        int visW = visRight - curX;
-        int pressed = (g_q.pressId == 10 && !g_q.tabDragging);
+        /* Never hide the drop shadow while touching/dragging the right-edge tab! */
+        int pressed = (anchor == ANCHOR_TITLE_HEADER && g_q.pressId == 10);
         int oy = pressed ? 1 : 0;
         uint16_t fill, border, innerHi;
         const uint8_t *txtRamp;
@@ -809,51 +865,46 @@ static void render_closed_indicator(DrawCtx *dc, int anchor) {
         dc->isMain = 0;
         q_draw_queue_pill(dc, 0, curX, curY, curW, Q_PILL_H, fill, border, innerHi, shadowCol, pressed);
 
-        /* Clip interior glyphs/icons strictly to the pill interior during slide & morph */
+        /* Clip interior strictly to pill interior [curX+3 .. 191] so suffix slides cleanly off-screen */
         dc->useClip  = 1;
         dc->clipMinX = curX + 3;
-        dc->clipMaxX = (curR - 4 < 191) ? (curR - 4) : 191;
+        dc->clipMaxX = 191;
         dc->clipMinY = curY + 3 + oy;
         dc->clipMaxY = curY + Q_PILL_H - 4 + oy;
 
-        /* Switch from full Title label to compact tab label BEFORE the narrowing pill
-         * ever crowds the outer glyphs/icons (visW >= 82 keeps >=6px clean side margins). */
-        if (visW >= 82) {
-            render_title_pill_content(dc, curX, curY, curW, Q_PILL_H, onlineOk, totalWaiting, oy);
-        } else {
-            render_tab_pill_content(dc, curX, curY, visW, Q_PILL_H, totalWaiting, txtRamp, pulse, oy);
-        }
+        render_rigid_tab_content(dc, curX, curY, Q_PILL_H, tabW, onlineOk, totalWaiting, txtRamp, pulse, oy);
 
         dc->useClip = 0;
+        dc->alpha256 = 0;
     }
 
     /* Main (Reading) screen non-intrusive top status strip when actively queued / Match Found / Missed */
     if (g_q.phase == QUI_PHASE_MATCH_FOUND) {
-        char banner[40];
+        char secStr[12];
         int sec = g_q.autoDeclineSec > 0 ? g_q.autoDeclineSec : 1;
         int tot = g_q.autoDeclineTotalSec > 0 ? g_q.autoDeclineTotalSec : 20;
         int barW = (168 * sec) / tot;
         int capH = WebUi_GetCapHeightShared();
-        int pyTop, tw, tx;
+        int pyTop, parenY, prefixW, secW, totalW, tx;
         if (barW < 4) barW = 4;
         if (barW > 168) barW = 168;
         dc->isMain = 1;
         q_draw_pill_btn(dc, 1, 6, 2, 180, 28,
                         pulse ? q_rgb(236, 20, 74) : q_rgb(16, 162, 78),
                         pulse ? q_rgb(168, 12, 50) : q_rgb(12, 118, 56), 0, 1);
-        snprintf(banner, sizeof(banner), "Match Found! (%ds)", sec);
-        /* Center vertically inside the red face above the yellow bar (y=4..24 = 21px tall),
-         * and clip vertically to [pyTop .. pyTop+capH-1] so '(' and ')' align flush with caps/baseline! */
+        snprintf(secStr, sizeof(secStr), "%ds", sec);
+        /* Center vertically inside the crimson face above the yellow bar (y=4..24 = 21px tall),
+         * with 100% left/right & top/bottom symmetrical 5x13 parentheses around the countdown! */
         pyTop = 4 + (21 - capH) / 2;
-        tw = WebUi_MeasureTextShared(banner);
-        tx = 6 + (180 - tw) / 2;
-        dc->useClip  = 1;
-        dc->clipMinX = 10;
-        dc->clipMaxX = 181;
-        dc->clipMinY = pyTop;
-        dc->clipMaxY = pyTop + capH - 1;
-        WebUi_DrawTextShared(q_nftr_set_px, dc, tx, pyTop, banner, QR_WHITE);
-        dc->useClip  = 0;
+        parenY = pyTop + (capH - 13) / 2;
+        prefixW = WebUi_MeasureTextShared("Match Found! ");
+        secW = WebUi_MeasureTextShared(secStr);
+        totalW = prefixW + 5 + 2 + secW + 2 + 5;
+        tx = 6 + (180 - totalW) / 2;
+        WebUi_DrawTextShared(q_nftr_set_px, dc, tx, pyTop, "Match Found! ", QR_WHITE);
+        q_draw_sym_paren(dc, 1, tx + prefixW, parenY, 0, QR_WHITE);
+        WebUi_DrawTextShared(q_nftr_set_px, dc, tx + prefixW + 7, pyTop, secStr, QR_WHITE);
+        q_draw_sym_paren(dc, 1, tx + prefixW + 7 + secW + 2, parenY, 1, QR_WHITE);
         q_fill_rect(dc, 1, 12, 25, 168, 2, q_rgb(12, 92, 44));
         q_fill_rect(dc, 1, 12, 25, barW, 2, q_rgb(255, 242, 148));
     } else if ((g_q.phase == QUI_PHASE_QUEUED || g_q.phase == QUI_PHASE_CONNECTING) &&
@@ -1731,13 +1782,12 @@ int GameQueueUi_HandleInput(uint16_t *touchX, uint16_t *touchY, uint16_t *touchD
         if (get_toggle_rect_for_anchor(anchor, &tx, &ty, &tw, &th) &&
             q_hit(px, py, tx - 3, ty - 2, tw + 5, th + 4)) {
             if (anchor == ANCHOR_RIGHT_TAB) {
-                /* Defer open until lift so vertical drag moves the tab without opening overlay */
+                /* Defer open until lift so vertical drag moves the tab without opening overlay.
+                 * Keep pressId clear so the straight-down drop shadow NEVER flickers off on drag! */
                 g_q.tabTouchActive = 1;
                 g_q.tabDragging = 0;
                 g_q.tabTouchStartY = py;
                 g_q.tabDragStartTabY = clamp_tab_y(g_q.tabY);
-                g_q.pressId = 10;
-                g_q.pressTimer = 600;
                 if (touchDown) *touchDown = 0;
                 if (touchTriggered) *touchTriggered = 0;
                 return 0;
