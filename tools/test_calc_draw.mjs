@@ -391,9 +391,9 @@ async function main() {
     }
     const inkAfterDraw = countInkPixelsInDrawBox(Module);
     dumpBookPng(Module, dumpDir, "m31_05_calc_drawn_2_book.png");
-    console.log(`[f${frame}] Test C: drew digit '2' | Ink pixels rendered in draw box: ${inkAfterDraw}`);
-    if (inkAfterDraw < 100) {
-      throw new Error(`Expected visible ink pixels in drawing box (>=100), got ${inkAfterDraw}`);
+    console.log(`[f${frame}] Test C: drew digit '2' | Ink pixels rendered in draw box: ${inkAfterDraw} (+${inkAfterDraw - inkBefore})`);
+    if (inkAfterDraw - inkBefore < 100) {
+      throw new Error(`Expected visible ink pixels in drawing box (>=100 above baseline ${inkBefore}), got ${inkAfterDraw}`);
     }
 
     // Wait ~45 frames for Decuma recognition
@@ -404,19 +404,19 @@ async function main() {
     }
     console.log(`[f${frame}] Test C PASS: Decuma recognized drawn '2' on left screen`);
 
-    // Check if '2' happened to solve Problem 1 (when solved, Brain Age auto-clears ink box to 0!)
-    let solved = countInkPixelsInDrawBox(Module) === 0;
+    // Check if '2' happened to solve Problem 1 (when solved, Brain Age auto-clears ink box back to baseline!)
+    let solved = countInkPixelsInDrawBox(Module) <= inkBefore;
     let solvedAnswer = solved ? "2" : null;
 
     if (!solved) {
-      // Try single digits 0..9 first; if Problem 1 is accepted, ink box auto-clears to 0!
+      // Try single digits 0..9 first; if Problem 1 is accepted, ink box auto-clears back to baseline!
       for (const cand of [0, 1, 3, 4, 5, 6, 7, 8, 9]) {
         tapDs(24, 96, 3, 8); // Erase
         for (const st of digitBookStrokes(cand)) {
           drawStroke(st, 3);
         }
         step(55);
-        if (countInkPixelsInDrawBox(Module) === 0) {
+        if (countInkPixelsInDrawBox(Module) <= inkBefore) {
           solved = true;
           solvedAnswer = String(cand);
           break;
@@ -436,7 +436,7 @@ async function main() {
           drawStroke(st, 2);
         }
         step(55);
-        if (countInkPixelsInDrawBox(Module) === 0) {
+        if (countInkPixelsInDrawBox(Module) <= inkBefore) {
           solved = true;
           solvedAnswer = String(ans);
           break;

@@ -436,6 +436,14 @@ WEB_EXPORT int web_queue_get_tab_in_game(void) {
     return GameQueueUi_GetTabInGame();
 }
 
+WEB_EXPORT void web_queue_set_tab_y(int y) {
+    GameQueueUi_SetTabY(y);
+}
+
+WEB_EXPORT int web_queue_get_tab_y(void) {
+    return GameQueueUi_GetTabY();
+}
+
 WEB_EXPORT int web_queue_get_toggle_x(void) {
     int x = 0; GameQueueUi_GetToggleRect(&x, 0, 0, 0); return x;
 }

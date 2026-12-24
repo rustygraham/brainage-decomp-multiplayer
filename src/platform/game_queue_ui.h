@@ -38,6 +38,7 @@ extern "C" {
 #define QUI_ACT_CLEAR_MISSED  9 /* arg: "" */
 #define QUI_ACT_REFRESH_POLL 10 /* arg: "" */
 #define QUI_ACT_SET_TAB_PREF 11 /* arg: "1" (always tab) | "0" (title menu only) */
+#define QUI_ACT_SET_TAB_Y    12 /* arg: "<3..227>" persisted right-edge tab Y */
 
 /* Lifecycle & frame hooks */
 void GameQueueUi_Reset(void);
@@ -58,6 +59,8 @@ void        GameQueueUi_SyncState(int phase, int questionCount, int playerCount,
                                   const char *playerName, const char *statusMsg);
 void        GameQueueUi_SetTabInGame(int enabled);
 int         GameQueueUi_GetTabInGame(void);
+void        GameQueueUi_SetTabY(int y);
+int         GameQueueUi_GetTabY(void);
 int         GameQueueUi_PollAction(void);
 const char *GameQueueUi_GetActionArg(void);
 int         GameQueueUi_IsOpen(void);

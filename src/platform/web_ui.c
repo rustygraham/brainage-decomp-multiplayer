@@ -83,8 +83,11 @@ static void get_cap_metrics(const TextFontContext *font, int *outMinX, int *outM
     *outMaxX = maxX;
 }
 
-/* Measure exact inked horizontal span [outMinY..outMaxY] of a single glyph for optical centering */
-static int get_single_glyph_ink_span(const TextFontContext *font, uint32_t ch, int *outMinY, int *outMaxY) {
+/* Measure exact inked horizontal [outMinY..outMaxY] and vertical [outMinX..outMaxX]
+ * spans of a single glyph in NFTR rotated coordinates for true optical centering. */
+static int get_single_glyph_ink_bounds(const TextFontContext *font, uint32_t ch,
+                                       int *outMinY, int *outMaxY,
+                                       int *outMinX, int *outMaxX) {
     const TextFontGlyphs *gd = font->header->glyphs;
     int cell_w = (int)((const uint8_t *)gd)[0];
     int gh     = (int)((const uint8_t *)gd)[1];
@@ -95,6 +98,7 @@ static int get_single_glyph_ink_span(const TextFontContext *font, uint32_t ch, i
     int gw, gy, gx;
     uint32_t row_bits;
     int minY = 999, maxY = -1;
+    int minX = 999, maxX = -1;
 
     if (idx == 0xFFFFu) idx = font->header->fallbackIdx;
     cw = (const TextCharWidths *)NNS_G2dFontGetCharWidthsFromIndex((void *)font, idx);
@@ -108,15 +112,24 @@ static int get_single_glyph_ink_span(const TextFontContext *font, uint32_t ch, i
         for (gx = 0; gx < gw; gx++) {
             uint32_t val = read_msb_bits(bits, row_start + (uint32_t)gx * (uint32_t)bpp, bpp);
             if (val >= 2u) {
+                int x = (int)cw->left + gx;
                 if (gy < minY) minY = gy;
                 if (gy > maxY) maxY = gy;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
             }
         }
     }
-    if (minY > maxY) return 0;
-    *outMinY = minY;
-    *outMaxY = maxY;
+    if (minY > maxY || minX > maxX) return 0;
+    if (outMinY) *outMinY = minY;
+    if (outMaxY) *outMaxY = maxY;
+    if (outMinX) *outMinX = minX;
+    if (outMaxX) *outMaxX = maxX;
     return 1;
+}
+
+static int get_single_glyph_ink_span(const TextFontContext *font, uint32_t ch, int *outMinY, int *outMaxY) {
+    return get_single_glyph_ink_bounds(font, ch, outMinY, outMaxY, 0, 0);
 }
 
 static int char_advance(const TextFontContext *font, uint32_t ch) {
@@ -395,6 +408,30 @@ void WebUi_DrawTextCenteredShared(WebUiSetPxFn setPx, void *ctx,
                                   const uint8_t ramp[4]) {
     if (!WebUi_SharedFontEnsure()) return;
     draw_font_centered(&g_shared_font_ctx, setPx, ctx, bx, by, bw, bh, str, ramp);
+}
+
+void WebUi_DrawSingleGlyphOpticallyCenteredShared(WebUiSetPxFn setPx, void *ctx,
+                                                  int bx, int by, int bw, int bh,
+                                                  char ch, const uint8_t ramp[4]) {
+    int capMinX, capMaxX;
+    int minY = 0, maxY = 0, minX = 0, maxX = 0;
+    char s[2];
+    if (!WebUi_SharedFontEnsure() || !setPx || !ch) return;
+    s[0] = ch;
+    s[1] = '\0';
+    get_cap_metrics(&g_shared_font_ctx, &capMinX, &capMaxX);
+    if (get_single_glyph_ink_bounds(&g_shared_font_ctx, (uint8_t)ch, &minY, &maxY, &minX, &maxX)) {
+        int inkW = maxY - minY + 1;
+        int inkH = maxX - minX + 1;
+        int px_left = bx + (bw - inkW) / 2 - minY;
+        /* In draw_font_str: dst_py = py_cap_top + (capMaxX - x), so inked portrait Y spans
+         * [py_cap_top + (capMaxX - maxX) .. py_cap_top + (capMaxX - minX)].
+         * Solve py_cap_top so that inked top == by + (bh - inkH) / 2. */
+        int py_cap_top = by + (bh - inkH) / 2 - (capMaxX - maxX);
+        draw_font_str(&g_shared_font_ctx, setPx, ctx, px_left, py_cap_top, s, ramp);
+        return;
+    }
+    draw_font_centered(&g_shared_font_ctx, setPx, ctx, bx, by, bw, bh, s, ramp);
 }
 
 void WebUi_DrawTextTruncatedShared(WebUiSetPxFn setPx, void *ctx,

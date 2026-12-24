@@ -9,6 +9,7 @@
 const SERVER_URL_STORAGE_KEY = "brainage.mp.serverUrl";
 const PLAYER_NAME_STORAGE_KEY = "brainage_mp_name";
 const QUEUE_TAB_PREF_KEY = "brainage.mp.queueTabInGame";
+const QUEUE_TAB_Y_KEY = "brainage.mp.queueTabY";
 
 // Production Worker endpoint placeholder (overridable via ?server=... or setServerUrl)
 export const PROTOCOL_VERSION = 1;
@@ -64,6 +65,7 @@ const QUI_ACT_SET_NAME = 8;
 const QUI_ACT_CLEAR_MISSED = 9;
 const QUI_ACT_REFRESH_POLL = 10;
 const QUI_ACT_SET_TAB_PREF = 11;
+const QUI_ACT_SET_TAB_Y = 12;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -308,7 +310,41 @@ export function createBrainAgeNet() {
     }
   }
 
+  function loadQueueTabY() {
+    try {
+      const raw = localStorage.getItem(QUEUE_TAB_Y_KEY);
+      if (raw !== null && raw !== "") {
+        const n = Number(raw);
+        if (Number.isFinite(n)) {
+          return Math.max(3, Math.min(227, Math.round(n)));
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return 3;
+  }
+
+  function saveQueueTabY(y) {
+    try {
+      localStorage.setItem(QUEUE_TAB_Y_KEY, String(Math.max(3, Math.min(227, Math.round(y)))));
+    } catch {
+      /* ignore */
+    }
+  }
+
   let queueTabInGame = loadQueueTabPref();
+  let queueTabY = loadQueueTabY();
+
+  function setQueueTabY(y) {
+    const clamped = Math.max(3, Math.min(227, Math.round(Number(y) || 3)));
+    queueTabY = clamped;
+    saveQueueTabY(clamped);
+    if (wasmMod && typeof wasmMod._web_queue_set_tab_y === "function") {
+      wasmMod._web_queue_set_tab_y(clamped);
+    }
+    return clamped;
+  }
 
   function setQueueTabInGame(enabled) {
     const next = Boolean(enabled);
@@ -1426,6 +1462,9 @@ export function createBrainAgeNet() {
         case QUI_ACT_SET_TAB_PREF:
           setQueueTabInGame(arg !== "0");
           break;
+        case QUI_ACT_SET_TAB_Y:
+          setQueueTabY(Number(arg));
+          break;
         default:
           break;
       }
@@ -1561,6 +1600,9 @@ export function createBrainAgeNet() {
     }
     if (wasmMod && typeof wasmMod._web_queue_set_tab_in_game === "function") {
       wasmMod._web_queue_set_tab_in_game(queueTabInGame ? 1 : 0);
+    }
+    if (wasmMod && typeof wasmMod._web_queue_set_tab_y === "function") {
+      wasmMod._web_queue_set_tab_y(queueTabY);
     }
     syncLobbyToWasm();
     syncQueueUiToWasm();
@@ -1736,6 +1778,7 @@ export function createBrainAgeNet() {
       anchor: wasmMod._web_queue_get_anchor(),
       slidePhase: typeof wasmMod._web_queue_get_slide_phase === "function" ? wasmMod._web_queue_get_slide_phase() : 0,
       tabInGame: typeof wasmMod._web_queue_get_tab_in_game === "function" ? Boolean(wasmMod._web_queue_get_tab_in_game()) : true,
+      tabY: typeof wasmMod._web_queue_get_tab_y === "function" ? wasmMod._web_queue_get_tab_y() : 3,
       open: Boolean(wasmMod._web_queue_is_open()),
       wantsKeyboard: Boolean(wasmMod._web_queue_wants_keyboard()),
       toggleRect: {

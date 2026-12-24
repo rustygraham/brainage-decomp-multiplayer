@@ -64,6 +64,9 @@ void WebUi_DrawTextShared(WebUiSetPxFn setPx, void *ctx,
 void WebUi_DrawTextCenteredShared(WebUiSetPxFn setPx, void *ctx,
                                   int bx, int by, int bw, int bh, const char *str,
                                   const uint8_t ramp[4]);
+void WebUi_DrawSingleGlyphOpticallyCenteredShared(WebUiSetPxFn setPx, void *ctx,
+                                                  int bx, int by, int bw, int bh,
+                                                  char ch, const uint8_t ramp[4]);
 void WebUi_DrawTextTruncatedShared(WebUiSetPxFn setPx, void *ctx,
                                    int px_left, int by, int bh, int maxW, const char *str,
                                    const uint8_t ramp[4]);
