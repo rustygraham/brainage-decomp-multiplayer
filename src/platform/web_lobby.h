@@ -42,6 +42,7 @@ extern "C" {
 #define LOBBY_ACT_SET_NAME      7
 #define LOBBY_ACT_PLAY_AGAIN    8
 #define LOBBY_ACT_LEAVE         9
+#define LOBBY_ACT_MINIMIZE_BG   10
 
 /* Lifecycle hooks called from SCENE_WIRELESS_VS_HOST (0x09) */
 void WebLobby_ResetAll(void);
@@ -66,6 +67,10 @@ void        WebLobby_SyncState(int netPhase, const char *roomCode, int isPrivate
 void        WebLobby_NotifyCopied(void);
 void        WebLobby_SetPlayerName(const char *nameUtf8);
 void        WebLobby_OpenInvite(const char *roomCode);
+void        WebLobby_EnterWaitingRoom(int isLeftHanded);
+void        WebLobby_OpenPrivateAction(int action, int questionCount, int isLeftHanded);
+void        WebLobby_MinimizeToTitle(void);
+void        WebLobby_PlayAlertSfx(int sfxId);
 int         WebLobby_WantsKeyboard(void);
 void        WebLobby_KeyInput(int keyCode);
 int         WebLobby_GetSubState(void);

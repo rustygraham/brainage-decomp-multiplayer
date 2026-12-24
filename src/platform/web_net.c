@@ -662,9 +662,22 @@ static void sb_sub_fill_rect(int px, int py, int pw, int ph, uint8_t c) {
     }
 }
 
+static void sb_sub_draw_header_btn(int x, int y, int w, int h, uint8_t fill, uint8_t border, uint8_t innerRim) {
+    /* Authentic sharp-rect DS header button with straight-down (dx=0, dy=+2px) neutral grey shadow */
+    sb_sub_fill_rect(x, y + h, w, 2, 10);
+    sb_sub_fill_rect(x, y, w, h, border);
+    if (innerRim) {
+        sb_sub_fill_rect(x + 1, y + 1, w - 2, h - 2, innerRim);
+        sb_sub_fill_rect(x + 2, y + 2, w - 4, h - 4, fill);
+    } else {
+        sb_sub_fill_rect(x + 1, y + 1, w - 2, h - 2, fill);
+    }
+}
+
 static void sb_sub_draw_btn(int x, int y, int w, int h, uint8_t fill, uint8_t border, uint8_t innerRim) {
-    sb_sub_fill_rect(x + 2, y + h, w - 2, 2, 10);
-    sb_sub_fill_rect(x + w, y + 2, 2, h - 2, 10);
+    /* Authentic Brain Age straight-down soft grey drop shadow (dx=0, dy=+2px) */
+    sb_sub_fill_rect(x + 2, y + h,     w - 4, 2, 10);
+    sb_sub_fill_rect(x + 1, y + h - 1, w - 2, 2, 10);
     sb_sub_fill_rect(x + 2, y, w - 4, h, border);
     sb_sub_fill_rect(x + 1, y + 1, w - 2, h - 2, border);
     sb_sub_fill_rect(x, y + 2, w, h - 4, border);
@@ -867,7 +880,7 @@ static void sb_redraw(int allFinished) {
      * Full-width seamless mint header bar (py = 0..31) covering Sub BG0's dark green strip,
      * with crimson Leave on the left and native Next OBJ sprite cleanly on top-right! */
     sb_sub_fill_rect(0, 0, 192, 32, 11);
-    sb_sub_draw_btn(4, 4, 60, 23, 8, 9, 7);
+    sb_sub_draw_header_btn(4, 4, 60, 23, 8, 9, 7);
     WebUi_DrawTextCentered(g_sb.textMgr, sb_text_set_px, (void *)0,
                            4, 4, 60, 23, "Leave", R_WHITE);
 
@@ -977,7 +990,7 @@ void WebNetScoreboard_Init(void) {
     pal14[7]  = make_rgb555(255, 255, 255); /* pure white */
     pal14[8]  = make_rgb555(236, 20, 74);   /* Leave button crimson fill */
     pal14[9]  = make_rgb555(168, 12, 50);   /* Leave button crimson border */
-    pal14[10] = make_rgb555(150, 162, 156); /* button drop shadow */
+    pal14[10] = make_rgb555(189, 189, 189); /* exact official straight-down button shadow grey */
     pal14[11] = make_rgb555(189, 255, 230); /* exact Sub header mint backing */
     memcpy(sub_pal14, pal14, 32);
     sb_init_text_pal(pal15);

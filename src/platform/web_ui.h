@@ -52,6 +52,22 @@ int  WebUi_BlitNftrTextTransientAligned(const char *str, WebUiSetPxFn setPx, voi
                                         int bx, int by, int bw, int bh, int align,
                                         const uint8_t ramp[4]);
 
+/* Cached shared general_eu_14.NFTR font helpers (loaded once outside AppHeap for
+ * zero-allocation per-frame rendering in global DS overlays such as GameQueueUi). */
+void WebUi_SharedFontReset(void);
+int  WebUi_SharedFontEnsure(void);
+int  WebUi_MeasureTextShared(const char *str);
+int  WebUi_GetCapHeightShared(void);
+void WebUi_DrawTextShared(WebUiSetPxFn setPx, void *ctx,
+                          int px_left, int py_cap_top, const char *str,
+                          const uint8_t ramp[4]);
+void WebUi_DrawTextCenteredShared(WebUiSetPxFn setPx, void *ctx,
+                                  int bx, int by, int bw, int bh, const char *str,
+                                  const uint8_t ramp[4]);
+void WebUi_DrawTextTruncatedShared(WebUiSetPxFn setPx, void *ctx,
+                                   int px_left, int by, int bh, int maxW, const char *str,
+                                   const uint8_t ramp[4]);
+
 #ifdef __cplusplus
 }
 #endif

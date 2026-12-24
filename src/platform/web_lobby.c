@@ -158,8 +158,9 @@ typedef struct WebLobbyState {
     char     bubbleMsg[192];
     int      bubbleDirty;
 
-    /* Pending deep-link / play-again boot flags */
+    /* Pending deep-link / play-again / anywhere-queue boot flags */
     int      pendingPlayAgainReturn;
+    int      pendingOpenAction; /* 0=none, 1=create private, 2=enter code */
     char     pendingInviteCode[8];
 
     /* Outbound WASM -> JS ring buffer */
@@ -266,13 +267,63 @@ static void canvas_fill_rect(int is_main, int x, int y, int w, int h, uint8_t c)
     }
 }
 
+static void canvas_fill_pill_shape(int is_main, int x, int y, int w, int h, uint8_t col) {
+    /* Official Brain Age 5px-radius rounded pill silhouette matching Com_HomeR_US */
+    canvas_fill_rect(is_main, x + 5, y,     w - 10, h,      col);
+    canvas_fill_rect(is_main, x + 3, y + 1, w - 6,  h - 2,  col);
+    canvas_fill_rect(is_main, x + 2, y + 2, w - 4,  h - 4,  col);
+    canvas_fill_rect(is_main, x + 1, y + 3, w - 2,  h - 6,  col);
+    canvas_fill_rect(is_main, x,     y + 5, w,      h - 10, col);
+}
+
+static void canvas_fill_pill_inset(int is_main, int x, int y, int w, int h, uint8_t col) {
+    /* Crisp 2px-inset interior face inside a 5px-radius Brain Age pill border */
+    canvas_fill_rect(is_main, x + 5, y + 2, w - 10, h - 4,  col);
+    canvas_fill_rect(is_main, x + 4, y + 3, w - 8,  h - 6,  col);
+    canvas_fill_rect(is_main, x + 3, y + 4, w - 6,  h - 8,  col);
+    canvas_fill_rect(is_main, x + 2, y + 5, w - 4,  h - 10, col);
+}
+
+/* Authentic Brain Age header button:
+ * crisp sharp rectangle, 1px dark colored outer border, 1px crisp white inner outline,
+ * vibrant fill, and straight-down (dx=0, dy=+2px) soft cool-grey shadow — ZERO right-edge shadow! */
+static void canvas_draw_header_btn(int is_main, int x, int y, int w, int h,
+                                   uint8_t fill, uint8_t border, uint8_t inner_hi, int pressed) {
+    int by = pressed ? (y + 1) : y;
+    if (!pressed) {
+        canvas_fill_rect(is_main, x, y + h, w, 2, COL_GRAY_DARK);
+    }
+    canvas_fill_rect(is_main, x, by, w, h, border);
+    if (inner_hi) {
+        canvas_fill_rect(is_main, x + 1, by + 1, w - 2, h - 2, inner_hi);
+        canvas_fill_rect(is_main, x + 2, by + 2, w - 4, h - 4, fill);
+    } else {
+        canvas_fill_rect(is_main, x + 1, by + 1, w - 2, h - 2, fill);
+    }
+}
+
+/* Authentic Brain Age rounded pill button (matches Left / Right / x30 / Public Match):
+ * 5px rounded silhouette, straight-down (dx=0, dy=+3px) soft #BDBDBD drop shadow,
+ * 2px crisp border, zero right-edge shadow! Press shifts down by +2px into shadow. */
+static void canvas_draw_pill_btn(int is_main, int x, int y, int w, int h,
+                                 uint8_t fill, uint8_t border, int pressed, int shadow) {
+    int by = pressed ? (y + 2) : y;
+    if (shadow && !pressed) {
+        canvas_fill_pill_shape(is_main, x, y + 3, w, h, COL_GRAY_MID);
+    }
+    canvas_fill_pill_shape(is_main, x, by, w, h, border);
+    canvas_fill_pill_inset(is_main, x, by, w, h, fill);
+}
+
+/* Clean flat/soft-rounded box for compact keypad keys, roster slots, & info panels */
 static void canvas_draw_box(int is_main, int x, int y, int w, int h,
                             uint8_t fill, uint8_t border, uint8_t inner_hi, int shadow) {
     if (shadow) {
-        canvas_fill_rect(is_main, x + 2, y + h, w - 2, 2, COL_GRAY_DARK);
-        canvas_fill_rect(is_main, x + w, y + 2, 2, h - 2, COL_GRAY_DARK);
+        /* Straight-down soft grey shadow (dx=0, dy=+2px) matching Brain Age style */
+        canvas_fill_rect(is_main, x + 2, y + h,     w - 4, 2, COL_GRAY_MID);
+        canvas_fill_rect(is_main, x + 1, y + h - 1, w - 2, 2, COL_GRAY_MID);
     }
-    /* Soft 2px rounded corners for authentic DS button polish */
+    /* Crisp 2px rounded corners */
     canvas_fill_rect(is_main, x + 2, y, w - 4, h, border);
     canvas_fill_rect(is_main, x + 1, y + 1, w - 2, h - 2, border);
     canvas_fill_rect(is_main, x, y + 2, w, h - 4, border);
@@ -282,15 +333,6 @@ static void canvas_draw_box(int is_main, int x, int y, int w, int h,
     } else {
         canvas_fill_rect(is_main, x + 2, y + 2, w - 4, h - 4, fill);
     }
-}
-
-static void canvas_fill_pill_shape(int is_main, int x, int y, int w, int h, uint8_t col) {
-    /* Official Brain Age 5px-radius rounded pill silhouette matching Com_HomeR_US */
-    canvas_fill_rect(is_main, x + 5, y,     w - 10, h,      col);
-    canvas_fill_rect(is_main, x + 3, y + 1, w - 6,  h - 2,  col);
-    canvas_fill_rect(is_main, x + 2, y + 2, w - 4,  h - 4,  col);
-    canvas_fill_rect(is_main, x + 1, y + 3, w - 2,  h - 6,  col);
-    canvas_fill_rect(is_main, x,     y + 5, w,      h - 10, col);
 }
 
 static void canvas_draw_twotone_pill_card(int is_main, int x, int y, int w, int h, int topH,
@@ -303,10 +345,7 @@ static void canvas_draw_twotone_pill_card(int is_main, int x, int y, int w, int 
     /* Crisp 2px rounded outer border */
     canvas_fill_pill_shape(is_main, x, by, w, h, border);
     /* Crisp 2px-inset inner bottom white face */
-    canvas_fill_rect(is_main, x + 5, by + 2, w - 10, h - 4,  botFill);
-    canvas_fill_rect(is_main, x + 4, by + 3, w - 8,  h - 6,  botFill);
-    canvas_fill_rect(is_main, x + 3, by + 4, w - 6,  h - 8,  botFill);
-    canvas_fill_rect(is_main, x + 2, by + 5, w - 4,  h - 10, botFill);
+    canvas_fill_pill_inset(is_main, x, by, w, h, botFill);
     /* Top emerald header band cleanly masked inside the 5px rounded upper corners */
     canvas_fill_rect(is_main, x + 5, by + 2, w - 10, 1,        topFill);
     canvas_fill_rect(is_main, x + 4, by + 3, w - 8,  1,        topFill);
@@ -474,25 +513,29 @@ static void render_mode_select(void) {
     update_header_belt_if_needed("Calc. Battle");
     draw_clean_sub_header_bar();
 
-    /* Sub header: crisp Back (left) + clean Name badge (right) */
-    canvas_draw_box(0, 4, 4, 56, 23,
-                    (g_lb.pressId == 100) ? COL_RED_DARK : COL_RED_BTN,
-                    COL_RED_DARK, COL_WHITE, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           4, 4, 56, 23, "Back", TXT_WHITE);
-
-    snprintf(nameLabel, sizeof(nameLabel), "Name: %s", g_lb.playerName);
-    canvas_draw_box(0, 66, 4, 122, 23,
-                    (g_lb.pressId == 101) ? COL_CREAM : COL_WHITE,
-                    COL_GREEN_DARK, 0, 1);
+    /* Sub header: crisp native sharp-rect Back (left) + clean Name badge (right) */
     {
-        int nw = WebUi_MeasureTextWidth(g_lb.textMgr, nameLabel);
-        if (nw <= 112) {
-            WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                   66, 4, 122, 23, nameLabel, TXT_DARK);
-        } else {
-            WebUi_DrawTextTruncated(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                    72, 4, 23, 110, nameLabel, TXT_DARK);
+        int pBack = (g_lb.pressId == 100);
+        int pName = (g_lb.pressId == 101);
+        canvas_draw_header_btn(0, 4, 4, 56, 23,
+                               pBack ? COL_RED_DARK : COL_RED_BTN,
+                               COL_RED_DARK, COL_WHITE, pBack);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               4, 4 + pBack, 56, 23, "Back", TXT_WHITE);
+
+        snprintf(nameLabel, sizeof(nameLabel), "Name: %s", g_lb.playerName);
+        canvas_draw_header_btn(0, 66, 4, 122, 23,
+                               pName ? COL_CREAM : COL_WHITE,
+                               COL_GREEN_DARK, 0, pName);
+        {
+            int nw = WebUi_MeasureTextWidth(g_lb.textMgr, nameLabel);
+            if (nw <= 112) {
+                WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                                       66, 4 + pName, 122, 23, nameLabel, TXT_DARK);
+            } else {
+                WebUi_DrawTextTruncated(g_lb.textMgr, text_layer_set_px, (void *)0,
+                                        72, 4 + pName, 23, 110, nameLabel, TXT_DARK);
+            }
         }
     }
 
@@ -588,12 +631,15 @@ static void render_enter_code(void) {
                                 14, 176, 44, 164, g_lb.statusMsg, TXT_RED);
     }
 
-    /* Sub header: Back ONLY (no duplicate top-right Join button) */
-    canvas_draw_box(0, 4, 4, 56, 23,
-                    (g_lb.pressId == 200) ? COL_RED_DARK : COL_RED_BTN,
-                    COL_RED_DARK, COL_WHITE, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           4, 4, 56, 23, "Back", TXT_WHITE);
+    /* Sub header: Back ONLY (crisp native DS header button) */
+    {
+        int pBack = (g_lb.pressId == 200);
+        canvas_draw_header_btn(0, 4, 4, 56, 23,
+                               pBack ? COL_RED_DARK : COL_RED_BTN,
+                               COL_RED_DARK, COL_WHITE, pBack);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               4, 4 + pBack, 56, 23, "Back", TXT_WHITE);
+    }
 
     /* 4x8 keypad: 31 reconciled code keys (0..30) + <- Backspace key (31)
      * 8 cols x 22px + 7 x 1px gaps = 183px, x0 = 4 (4px left, 5px right margin). */
@@ -619,21 +665,23 @@ static void render_enter_code(void) {
         }
     }
 
-    /* Bottom controls: Clear + Join */
-    canvas_draw_box(0, 10, 206, 78, 38,
-                    (g_lb.pressId == 202) ? COL_CREAM : COL_WHITE,
-                    COL_RED_DARK, 0, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           10, 206, 78, 38, "Clear", TXT_RED);
-
+    /* Bottom controls: Clear + Join (authentic 5px rounded pills, straight-down shadow) */
     {
+        int pClear = (g_lb.pressId == 202);
         int canJoin = (g_lb.codeLen == 4 && g_lb.netPhase != LOBBY_NET_CONNECTING);
-        canvas_draw_box(0, 96, 206, 86, 38,
-                        canJoin ? ((g_lb.pressId == 201) ? COL_GREEN_DARK : COL_GREEN_BTN) : COL_GRAY_LT,
-                        canJoin ? COL_GREEN_DARK : COL_GRAY_MID,
-                        canJoin ? COL_WHITE : 0, 1);
+        int pJoin = canJoin && (g_lb.pressId == 201);
+        canvas_draw_pill_btn(0, 10, 206, 78, 38,
+                             pClear ? COL_CREAM : COL_WHITE,
+                             COL_RED_DARK, pClear, 1);
         WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                               96, 206, 86, 38, "Join", canJoin ? TXT_WHITE : TXT_MUTED);
+                               10, 206 + (pClear ? 2 : 0), 78, 38, "Clear", TXT_RED);
+
+        canvas_draw_pill_btn(0, 96, 206, 86, 38,
+                             canJoin ? (pJoin ? COL_GREEN_DARK : COL_GREEN_BTN) : COL_GRAY_LT,
+                             canJoin ? COL_GREEN_DARK : COL_GRAY_MID, pJoin, canJoin);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               96, 206 + (pJoin ? 2 : 0), 86, 38, "Join",
+                               canJoin ? TXT_WHITE : TXT_MUTED);
     }
 }
 
@@ -667,12 +715,15 @@ static void render_edit_name(void) {
     WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)1,
                            8, 146, 176, 20, "Tap keys or type", TXT_MUTED);
 
-    /* Sub header: Cancel ONLY (no duplicate top-right OK button) */
-    canvas_draw_box(0, 4, 4, 64, 23,
-                    (g_lb.pressId == 300) ? COL_RED_DARK : COL_RED_BTN,
-                    COL_RED_DARK, COL_WHITE, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           4, 4, 64, 23, "Cancel", TXT_WHITE);
+    /* Sub header: Cancel ONLY (crisp native DS header button) */
+    {
+        int pCancel = (g_lb.pressId == 300);
+        canvas_draw_header_btn(0, 4, 4, 64, 23,
+                               pCancel ? COL_RED_DARK : COL_RED_BTN,
+                               COL_RED_DARK, COL_WHITE, pCancel);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               4, 4 + pCancel, 64, 23, "Cancel", TXT_WHITE);
+    }
 
     /* Spacious touch-friendly keypad:
      *   ABC page: 7 cols x 24px (rows 0..2), 5 cols x 21px + a/A + 123 (row 3), 6px outer margins
@@ -748,24 +799,29 @@ static void render_edit_name(void) {
                                97, 161, 88, 37, g_lb.editUpper ? "Case: ABC" : "Case: abc", TXT_GREEN);
     }
 
-    /* Bottom controls: Space, Del, OK (generous 6px outer margins) */
-    canvas_draw_box(0, 6, 206, 62, 38,
-                    (g_lb.pressId == 302) ? COL_MINT_HI : COL_WHITE,
-                    COL_GRAY_DARK, 0, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           6, 206, 62, 38, "Space", TXT_DARK);
+    /* Bottom controls: Space, Del, OK (authentic 5px rounded pills, straight-down shadow) */
+    {
+        int pSp = (g_lb.pressId == 302);
+        int pDl = (g_lb.pressId == 303);
+        int pOk = (g_lb.pressId == 301);
+        canvas_draw_pill_btn(0, 6, 206, 62, 38,
+                             pSp ? COL_MINT_HI : COL_WHITE,
+                             COL_GRAY_DARK, pSp, 1);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               6, 206 + (pSp ? 2 : 0), 62, 38, "Space", TXT_DARK);
 
-    canvas_draw_box(0, 74, 206, 48, 38,
-                    (g_lb.pressId == 303) ? COL_CREAM : COL_WHITE,
-                    COL_RED_DARK, 0, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           74, 206, 48, 38, "Del", TXT_RED);
+        canvas_draw_pill_btn(0, 74, 206, 48, 38,
+                             pDl ? COL_CREAM : COL_WHITE,
+                             COL_RED_DARK, pDl, 1);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               74, 206 + (pDl ? 2 : 0), 48, 38, "Del", TXT_RED);
 
-    canvas_draw_box(0, 128, 206, 58, 38,
-                    (g_lb.pressId == 301) ? COL_GREEN_DARK : COL_GREEN_BTN,
-                    COL_GREEN_DARK, COL_WHITE, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           128, 206, 58, 38, "OK", TXT_WHITE);
+        canvas_draw_pill_btn(0, 128, 206, 58, 38,
+                             pOk ? COL_GREEN_DARK : COL_GREEN_BTN,
+                             COL_GREEN_DARK, pOk, 1);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               128, 206 + (pOk ? 2 : 0), 58, 38, "OK", TXT_WHITE);
+    }
 }
 
 static void render_waiting_room(void) {
@@ -837,10 +893,10 @@ static void render_waiting_room(void) {
             } else {
                 snprintf(nm, sizeof(nm), "%s", pl->name);
             }
-            /* Name starts at sx+10 (5px comfortable gap from stripe); clears checkmark by 4px */
-            maxNameW = pl->ready ? 60 : 76;
+            /* Name starts at sx+8 (3px clean gap from stripe); checkmark clears right border by 2px */
+            maxNameW = pl->ready ? 64 : 78;
             WebUi_DrawTextTruncated(g_lb.textMgr, text_layer_set_px, (void *)1,
-                                    sx + 10, sy, 22, maxNameW, nm,
+                                    sx + 8, sy, 22, maxNameW, nm,
                                     isMe ? TXT_GREEN : TXT_DARK);
             if (pl->ready) {
                 canvas_fill_rect(1, sx + 74, sy + 5, 12, 12, COL_GREEN_BTN);
@@ -853,12 +909,15 @@ static void render_waiting_room(void) {
         }
     }
 
-    /* ---- Sub (right) screen: Clean Leave, Signal, Info Card, & Distinct Button Hierarchy ---- */
-    canvas_draw_box(0, 4, 4, 60, 23,
-                    (g_lb.pressId == 400) ? COL_RED_DARK : COL_RED_BTN,
-                    COL_RED_DARK, COL_WHITE, 1);
-    WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           4, 4, 60, 23, "Leave", TXT_WHITE);
+    /* ---- Sub (right) screen: Native DS Header Leave, Signal, Aligned Cards & Pill Buttons ---- */
+    {
+        int pLeave = (g_lb.pressId == 400);
+        canvas_draw_header_btn(0, 4, 4, 64, 23,
+                               pLeave ? COL_RED_DARK : COL_RED_BTN,
+                               COL_RED_DARK, COL_WHITE, pLeave);
+        WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                               4, 5 + pLeave, 64, 22, "Leave", TXT_WHITE);
+    }
 
     draw_signal_bars(164, 9, WebNet_GetLinkLevel());
     if (g_lb.rttMs >= 0) {
@@ -870,71 +929,90 @@ static void render_waiting_room(void) {
                                 158 - pw, 4, 23, pw + 2, pingBuf, TXT_DARK);
     }
 
-    /* Center player counter + room code card */
-    canvas_draw_box(0, 12, 40, 168, 58, COL_MINT_BG, COL_GREEN_DARK, COL_WHITE, 0);
+    /* Center player counter + room code card (aligned strictly to x=14, w=164 matching all buttons below!) */
+    canvas_draw_pill_btn(0, 14, 38, 164, 52, COL_MINT_BG, COL_GREEN_DARK, 0, 0);
     snprintf(countLine, sizeof(countLine), "%d / 16 Players", g_lb.playerCount);
     WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                           12, 45, 168, 22, countLine, TXT_DARK);
+                           18, 43, 156, 20, countLine, TXT_DARK);
     if (g_lb.isPrivate && g_lb.roomCode[0] != '\0') {
         snprintf(statusLine, sizeof(statusLine), "Code: %.6s", g_lb.roomCode);
         WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                               12, 69, 168, 22, statusLine, TXT_GREEN);
+                               18, 65, 156, 20, statusLine, TXT_GREEN);
     } else {
         snprintf(statusLine, sizeof(statusLine), "Calc Battle x%d", active_question_count());
         WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                               12, 69, 168, 22, statusLine, TXT_MUTED);
+                               18, 65, 156, 20, statusLine, TXT_MUTED);
     }
 
-    /* 1. Ready / Ready! toggle (distinct soft-mint toggle style, NOT solid emerald) */
+    /* 1. Ready / Ready! toggle (uniform 10px gap: y=100..140, straight-down #BDBDBD shadow) */
     {
         int rdy = g_lb.localReady;
-        canvas_draw_box(0, 14, 108, 164, 40,
-                        rdy ? COL_MINT_HI : ((g_lb.pressId == 401) ? COL_MINT_BG : COL_WHITE),
-                        COL_GREEN_DARK, rdy ? COL_WHITE : 0, 1);
+        int pRdy = (g_lb.pressId == 401);
+        int oy = pRdy ? 2 : 0;
+        canvas_draw_pill_btn(0, 14, 100, 164, 40,
+                             rdy ? COL_MINT_HI : (pRdy ? COL_MINT_BG : COL_WHITE),
+                             COL_GREEN_DARK, pRdy, 1);
         if (rdy) {
             int tw = WebUi_MeasureTextWidth(g_lb.textMgr, "Ready!");
-            int totalW = 14 + tw;
+            int totalW = 16 + tw;
             int x0 = 14 + (164 - totalW) / 2;
-            draw_checkmark(0, x0, 123, COL_GREEN_DARK);
+            draw_checkmark(0, x0, 115 + oy, COL_GREEN_DARK);
             WebUi_DrawTextTruncated(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                    x0 + 14, 108, 40, tw + 4, "Ready!", TXT_GREEN);
+                                    x0 + 16, 100 + oy, 40, tw + 4, "Ready!", TXT_GREEN);
         } else {
             WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                   14, 108, 164, 40, "Ready", TXT_GREEN);
+                                   14, 100 + oy, 164, 40, "Ready", TXT_GREEN);
         }
     }
 
-    /* 2. Private Room controls: Primary Emerald Start Match (host) + Secondary Copy Link */
+    /* 2. Private Room controls: Start Match (host) + Copy Link */
     if (g_lb.isPrivate) {
         if (g_lb.isHost) {
             int canStart = (g_lb.playerCount >= 2 && g_lb.netPhase == LOBBY_NET_WAITING);
-            canvas_draw_box(0, 14, 156, 164, 38,
-                            canStart ? ((g_lb.pressId == 402) ? COL_GREEN_DARK : COL_GREEN_BTN) : COL_GRAY_LT,
-                            canStart ? COL_GREEN_DARK : COL_GRAY_MID,
-                            canStart ? COL_WHITE : 0, 1);
+            int pStart = canStart && (g_lb.pressId == 402);
+            canvas_draw_pill_btn(0, 14, 150, 164, 38,
+                                 canStart ? (pStart ? COL_GREEN_DARK : COL_GREEN_BTN) : COL_GRAY_LT,
+                                 canStart ? COL_GREEN_DARK : COL_GRAY_MID, pStart, canStart);
             WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                   14, 156, 164, 38, "Start Match", canStart ? TXT_WHITE : TXT_MUTED);
+                                   14, 150 + (pStart ? 2 : 0), 164, 38, "Start Match",
+                                   canStart ? TXT_WHITE : TXT_MUTED);
         } else {
-            canvas_draw_box(0, 14, 156, 164, 38, COL_GRAY_LT, COL_GRAY_MID, 0, 0);
+            canvas_draw_pill_btn(0, 14, 150, 164, 38, COL_GRAY_LT, COL_GRAY_MID, 0, 0);
             WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                   14, 156, 164, 38, "Host starts match", TXT_MUTED);
+                                   14, 150, 164, 38, "Host starts match", TXT_MUTED);
         }
 
         {
             int copied = (g_lb.copiedTimer > 0);
-            canvas_draw_box(0, 14, 202, 164, 38,
-                            copied ? COL_MINT_HI : ((g_lb.pressId == 403) ? COL_MINT_BG : COL_WHITE),
-                            COL_GREEN_DARK, 0, 1);
+            int pCopy = (g_lb.pressId == 403);
+            canvas_draw_pill_btn(0, 14, 198, 164, 38,
+                                 copied ? COL_MINT_HI : (pCopy ? COL_MINT_BG : COL_WHITE),
+                                 COL_GREEN_DARK, pCopy, 1);
             WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                                   14, 202, 164, 38, copied ? "Copied!" : "Copy Link",
+                                   14, 198 + (pCopy ? 2 : 0), 164, 38,
+                                   copied ? "Copied!" : "Copy Link",
                                    copied ? TXT_GREEN : TXT_DARK);
         }
     } else {
-        canvas_draw_box(0, 14, 160, 164, 56, COL_WHITE, COL_GRAY_MID, 0, 0);
+        /* Public Match: Keep Playing pill (stay queued in background!) + clean unboxed muted hint */
+        if (g_lb.netPhase == LOBBY_NET_WAITING) {
+            int pBg = (g_lb.pressId == 404);
+            canvas_draw_pill_btn(0, 14, 150, 164, 38,
+                                 pBg ? COL_MINT_HI : COL_WHITE,
+                                 COL_GREEN_DARK, pBg, 1);
+            WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                                   14, 150 + (pBg ? 2 : 0), 164, 38, "Keep Playing", TXT_DARK);
+        } else {
+            canvas_draw_pill_btn(0, 14, 150, 164, 38, COL_MINT_BG, COL_GRAY_MID, 0, 0);
+            WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
+                                   18, 150, 156, 38, "Get ready!", TXT_GREEN);
+        }
+
+        /* Plain unboxed muted hint text (no fake button border!) */
         WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                               14, 167, 164, 20, "Tap Ready to speed", TXT_MUTED);
+                               18, 204, 156, 18, "Tap Ready to", TXT_MUTED);
         WebUi_DrawTextCentered(g_lb.textMgr, text_layer_set_px, (void *)0,
-                               14, 189, 164, 20, "up match launch!", TXT_MUTED);
+                               18, 222, 156, 18, "start sooner!", TXT_MUTED);
     }
 }
 
@@ -1204,20 +1282,25 @@ static int handle_touch_tap(int px, int py) {
             g_lb.dirty = 1;
             return 0;
         }
-        if (hit_box(px, py, 14, 108, 164, 40)) {
+        if (hit_box(px, py, 14, 100, 164, 40)) {
             g_lb.localReady ^= 1;
             trigger_press(401, 0x13);
             enqueue_action(LOBBY_ACT_SET_READY, g_lb.localReady ? "1" : "0");
             return 0;
         }
-        if (g_lb.isPrivate && g_lb.isHost && hit_box(px, py, 14, 156, 164, 38)) {
+        if (!g_lb.isPrivate && g_lb.netPhase == LOBBY_NET_WAITING && hit_box(px, py, 14, 150, 164, 38)) {
+            trigger_press(404, 0x13);
+            enqueue_action(LOBBY_ACT_MINIMIZE_BG, "");
+            return 0;
+        }
+        if (g_lb.isPrivate && g_lb.isHost && hit_box(px, py, 14, 150, 164, 38)) {
             if (g_lb.playerCount >= 2 && g_lb.netPhase == LOBBY_NET_WAITING) {
                 trigger_press(402, 0x13);
                 enqueue_action(LOBBY_ACT_HOST_START, "");
             }
             return 0;
         }
-        if (g_lb.isPrivate && hit_box(px, py, 14, 202, 164, 38)) {
+        if (g_lb.isPrivate && hit_box(px, py, 14, 198, 164, 38)) {
             trigger_press(403, 0x13);
             g_lb.copiedTimer = 120;
             enqueue_action(LOBBY_ACT_COPY_LINK, g_lb.roomCode);
@@ -1323,9 +1406,23 @@ void WebLobby_Init(void *docDialogPtr) {
         copy_str_safe(g_lb.codeBuf, sizeof(g_lb.codeBuf), g_lb.pendingInviteCode);
         g_lb.codeLen = (int)strlen(g_lb.codeBuf);
         g_lb.pendingInviteCode[0] = '\0';
+        g_lb.pendingOpenAction = 0;
         g_lb.subState = LOBBY_SUB_ENTER_CODE;
         g_lb.netPhase = LOBBY_NET_CONNECTING;
         enqueue_action(LOBBY_ACT_JOIN_PRIV, g_lb.codeBuf);
+    } else if (g_lb.pendingOpenAction == 1) {
+        g_lb.pendingOpenAction = 0;
+        g_lb.subState = LOBBY_SUB_MODE_SELECT;
+        g_lb.netPhase = LOBBY_NET_CONNECTING;
+        set_bubble_message("Creating a Private\nRoom...\nPlease wait a moment.");
+        enqueue_action(LOBBY_ACT_CREATE_PRIV, active_mode_str());
+    } else if (g_lb.pendingOpenAction == 2) {
+        g_lb.pendingOpenAction = 0;
+        g_lb.codeBuf[0] = '\0';
+        g_lb.codeLen = 0;
+        g_lb.statusMsg[0] = '\0';
+        if (g_lb.netPhase == LOBBY_NET_ERROR) g_lb.netPhase = LOBBY_NET_IDLE;
+        g_lb.subState = LOBBY_SUB_ENTER_CODE;
     } else if (g_lb.pendingPlayAgainReturn ||
                g_lb.netPhase == LOBBY_NET_WAITING ||
                g_lb.netPhase == LOBBY_NET_COUNTDOWN) {
@@ -1541,6 +1638,80 @@ void WebLobby_OpenInvite(const char *roomCode) {
         g_FadeTimer = 0;
         SceneMgr_ChangeScene(SCENE_WIRELESS_VS_HOST);
         g_NextSceneId = SCENE_WIRELESS_VS_HOST;
+    }
+}
+
+void WebLobby_EnterWaitingRoom(int isLeftHanded) {
+    g_IsLeftHanded = isLeftHanded ? 1u : 0u;
+    g_AppMode = APP_MODE_WIRELESS;
+    g_PlayMode = PLAY_MODE_VS_CALC;
+    g_lb.pendingOpenAction = 0;
+    g_lb.pendingPlayAgainReturn = 1;
+
+    if (g_CurSceneId == SCENE_WIRELESS_VS_HOST && g_lb.active) {
+        g_lb.pendingPlayAgainReturn = 0;
+        g_lb.subState = LOBBY_SUB_WAITING_ROOM;
+        g_lb.headerDirty = 1;
+        g_lb.dirty = 1;
+    } else {
+        g_FadeMode = 0;
+        g_FadeNextMode = 3;
+        g_FadeTimer = 0;
+        SceneMgr_ChangeScene(SCENE_WIRELESS_VS_HOST);
+        g_NextSceneId = SCENE_WIRELESS_VS_HOST;
+    }
+}
+
+void WebLobby_OpenPrivateAction(int action, int questionCount, int isLeftHanded) {
+    if (action != 1 && action != 2) return;
+    WebNet_SetVsQuestionCount(questionCount);
+    g_IsLeftHanded = isLeftHanded ? 1u : 0u;
+    g_AppMode = APP_MODE_WIRELESS;
+    g_PlayMode = PLAY_MODE_VS_CALC;
+    g_lb.pendingPlayAgainReturn = 0;
+    g_lb.pendingInviteCode[0] = '\0';
+
+    if (g_CurSceneId == SCENE_WIRELESS_VS_HOST && g_lb.active) {
+        g_lb.pendingOpenAction = 0;
+        if (action == 1) {
+            g_lb.subState = LOBBY_SUB_MODE_SELECT;
+            g_lb.netPhase = LOBBY_NET_CONNECTING;
+            set_bubble_message("Creating a Private\nRoom...\nPlease wait a moment.");
+            enqueue_action(LOBBY_ACT_CREATE_PRIV, active_mode_str());
+        } else {
+            g_lb.codeBuf[0] = '\0';
+            g_lb.codeLen = 0;
+            g_lb.statusMsg[0] = '\0';
+            if (g_lb.netPhase == LOBBY_NET_ERROR) g_lb.netPhase = LOBBY_NET_IDLE;
+            g_lb.subState = LOBBY_SUB_ENTER_CODE;
+        }
+        g_lb.headerDirty = 1;
+        g_lb.dirty = 1;
+    } else {
+        g_lb.pendingOpenAction = action;
+        g_FadeMode = 0;
+        g_FadeNextMode = 3;
+        g_FadeTimer = 0;
+        SceneMgr_ChangeScene(SCENE_WIRELESS_VS_HOST);
+        g_NextSceneId = SCENE_WIRELESS_VS_HOST;
+    }
+}
+
+void WebLobby_MinimizeToTitle(void) {
+    g_lb.pendingPlayAgainReturn = 0;
+    g_lb.pendingOpenAction = 0;
+    g_AppMode = APP_MODE_TITLE;
+    g_PlayMode = PLAY_MODE_NONE;
+    g_FadeMode = 0;
+    g_FadeNextMode = 3;
+    g_FadeTimer = 0;
+    SceneMgr_ChangeScene(SCENE_TITLE);
+    g_NextSceneId = SCENE_TITLE;
+}
+
+void WebLobby_PlayAlertSfx(int sfxId) {
+    if (sfxId >= 0) {
+        Audio_PlaySfx(sfxId);
     }
 }
 

@@ -443,6 +443,7 @@
     "src/platform/web_ui.c",
     "src/platform/web_net.c",
     "src/platform/web_lobby.c",
+    "src/platform/game_queue_ui.c",
     "src/platform/web_main.c"
   ]
 }

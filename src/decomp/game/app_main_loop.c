@@ -216,6 +216,7 @@ extern void *g_SudokuMenuScene;
 extern void *g_SudokuSelectScene;
 
 extern void Fade_Update(void);
+extern int GameQueueUi_HandleInput(u16 *touchX, u16 *touchY, u16 *touchDown, u8 *touchTriggered, u16 *padTriggered);
 
 static inline void mi_cpu_fill_fast(void *dst, u32 val, u32 size) {
     volatile u32 tmp = val;
@@ -455,6 +456,7 @@ skip_reset:
     }
 
     g_NextSceneId = g_CurSceneId;
+    if (GameQueueUi_HandleInput(&g_TouchState.x, &g_TouchState.y, &g_TouchState.touch, &g_TouchTriggered, &g_PadTriggered) == 0) {
     switch (g_CurSceneId) {
         case SCENE_LOGO_NINTENDO: case SCENE_LOGO_COPYRIGHT: case SCENE_LOGO_CAUTION:
             LogoScene_Update(g_LogoScene);
@@ -603,6 +605,7 @@ skip_reset:
         case SCENE_SUDOKU_SELECT:
             SudokuSelect_Update(g_SudokuSelectScene);
             break;
+    }
     }
 
     switch (g_FadeMode == 0) {

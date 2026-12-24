@@ -8,6 +8,7 @@
 
 const SERVER_URL_STORAGE_KEY = "brainage.mp.serverUrl";
 const PLAYER_NAME_STORAGE_KEY = "brainage_mp_name";
+const QUEUE_TAB_PREF_KEY = "brainage.mp.queueTabInGame";
 
 // Production Worker endpoint placeholder (overridable via ?server=... or setServerUrl)
 export const PROTOCOL_VERSION = 1;
@@ -17,6 +18,7 @@ export const DEFAULT_LOCAL_SERVER_URL = "http://127.0.0.1:8787";
 
 const PING_INTERVAL_MS = 3000;
 const QUEUE_POLL_INTERVAL_MS = 5000;
+const BG_QUEUE_POLL_INTERVAL_MS = 20000;
 const STATUS_RACING = 0;
 const STATUS_LEFT = 3;
 const SCORE_LEFT = 0xffff;
@@ -41,6 +43,27 @@ const LOBBY_ACT_COPY_LINK = 6;
 const LOBBY_ACT_SET_NAME = 7;
 const LOBBY_ACT_PLAY_AGAIN = 8;
 const LOBBY_ACT_LEAVE = 9;
+const LOBBY_ACT_MINIMIZE_BG = 10;
+
+// Match game_queue_ui.h constants
+const QUI_PHASE_IDLE = 0;
+const QUI_PHASE_CONNECTING = 1;
+const QUI_PHASE_QUEUED = 2;
+const QUI_PHASE_MATCH_FOUND = 3;
+const QUI_PHASE_MISSED = 4;
+const QUI_PHASE_ERROR = 5;
+
+const QUI_ACT_QUEUE_BG = 1;
+const QUI_ACT_ACCEPT_MATCH = 2;
+const QUI_ACT_DECLINE_MATCH = 3;
+const QUI_ACT_OPEN_LOBBY = 4;
+const QUI_ACT_LEAVE_QUEUE = 5;
+const QUI_ACT_CREATE_PRIV = 6;
+const QUI_ACT_JOIN_CODE = 7;
+const QUI_ACT_SET_NAME = 8;
+const QUI_ACT_CLEAR_MISSED = 9;
+const QUI_ACT_REFRESH_POLL = 10;
+const QUI_ACT_SET_TAB_PREF = 11;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -243,9 +266,16 @@ export function createBrainAgeNet() {
   let ws = null;
   let pingTimer = null;
   let launchTimer = null;
+  let autoDeclineTimer = null;
   let queuePollTimer = null;
+  let queuePollIntervalMs = 0;
   let queuePollSeq = 0;
+  let desiredBgPollMode = "off"; // "off" | "idle" | "fast"
   let lastSceneId = -1;
+  let lastLobbySubState = -1;
+  let lastQueueUiOpen = 0;
+  let lastQueueSyncSec = -1;
+  let onBeforeMatchJump = null;
   let intentionalClose = false;
 
   let inWasmMatch = false;
@@ -259,6 +289,42 @@ export function createBrainAgeNet() {
   let myProfile = { name: loadSavedPlayerName(), favColor: 2 };
 
   const listeners = new Set();
+
+  function loadQueueTabPref() {
+    try {
+      const v = localStorage.getItem(QUEUE_TAB_PREF_KEY);
+      if (v === "0" || v === "false") return false;
+    } catch {
+      /* ignore */
+    }
+    return true;
+  }
+
+  function saveQueueTabPref(enabled) {
+    try {
+      localStorage.setItem(QUEUE_TAB_PREF_KEY, enabled ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let queueTabInGame = loadQueueTabPref();
+
+  function setQueueTabInGame(enabled) {
+    const next = Boolean(enabled);
+    queueTabInGame = next;
+    state.queueTabInGame = next;
+    saveQueueTabPref(next);
+    if (wasmMod && typeof wasmMod._web_queue_set_tab_in_game === "function") {
+      wasmMod._web_queue_set_tab_in_game(next ? 1 : 0);
+    }
+    emit();
+    return next;
+  }
+
+  function getQueueTabInGame() {
+    return queueTabInGame;
+  }
 
   const state = {
     serverUrl,
@@ -286,6 +352,16 @@ export function createBrainAgeNet() {
     standings: [],
     lastFinishRejected: null,
     queueCounts: { online: null, calc30: 0, calc50: 0, calc100: 0 },
+    backgroundQueue: false,
+    backgroundAccepted: false,
+    queueStartedAt: null,
+    autoDeclineAt: null,
+    autoDeclineTotalMs: 0,
+    matchFoundSeq: 0,
+    missedMatch: null,
+    sceneId: -1,
+    lobbySubState: -1,
+    queueTabInGame,
   };
 
   function getState() {
@@ -294,6 +370,8 @@ export function createBrainAgeNet() {
       playerName: myProfile.name,
       lastCopiedUrl,
       isHost: state.myAid >= 0 && state.myAid === state.hostAid,
+      queueCounts: { ...state.queueCounts },
+      missedMatch: state.missedMatch ? { ...state.missedMatch } : null,
       roster: state.roster.map((p) => ({ ...p })),
       standings: state.standings.map((s) => ({ ...s })),
     };
@@ -349,8 +427,64 @@ export function createBrainAgeNet() {
     });
   }
 
+  function syncQueueUiToWasm() {
+    if (!wasmMod || typeof wasmMod._web_queue_sync_state !== "function") return;
+    let phaseCode = QUI_PHASE_IDLE;
+    if (state.backgroundQueue) {
+      if (state.phase === "countdown" && !state.backgroundAccepted) {
+        phaseCode = QUI_PHASE_MATCH_FOUND;
+      } else if (state.status === "connecting") {
+        phaseCode = QUI_PHASE_CONNECTING;
+      } else if (state.phase === "waiting" || state.phase === "countdown") {
+        phaseCode = QUI_PHASE_QUEUED;
+      }
+    } else if (state.missedMatch) {
+      phaseCode = QUI_PHASE_MISSED;
+    } else if (state.status === "error" && state.error) {
+      phaseCode = QUI_PHASE_ERROR;
+    }
+
+    const qCount = state.missedMatch
+      ? state.missedMatch.questionCount || 30
+      : state.questionCount || 30;
+    const elapsedSec =
+      state.backgroundQueue && state.queueStartedAt
+        ? Math.max(0, Math.floor((Date.now() - state.queueStartedAt) / 1000))
+        : 0;
+    const autoDeclineSec =
+      state.autoDeclineAt && state.phase === "countdown"
+        ? Math.max(0, Math.ceil((state.autoDeclineAt - Date.now()) / 1000))
+        : 0;
+    const autoDeclineTotalSec =
+      state.autoDeclineTotalMs > 0
+        ? Math.max(1, Math.round(state.autoDeclineTotalMs / 1000))
+        : 20;
+    const pCount = state.roster ? state.roster.length : 0;
+    const rtt = typeof state.rttMs === "number" ? Math.round(state.rttMs) : -1;
+    const msg = state.error || "";
+    lastQueueSyncSec = elapsedSec * 1000 + autoDeclineSec;
+
+    withWasmCString(wasmMod, myProfile.name || "Player", (namePtr) => {
+      withWasmCString(wasmMod, msg, (msgPtr) => {
+        wasmMod._web_queue_sync_state(
+          phaseCode,
+          qCount,
+          pCount,
+          elapsedSec,
+          autoDeclineSec,
+          autoDeclineTotalSec,
+          state.matchFoundSeq || 0,
+          rtt,
+          namePtr,
+          msgPtr
+        );
+      });
+    });
+  }
+
   function emit() {
     syncLobbyToWasm();
+    syncQueueUiToWasm();
     const snap = getState();
     for (const fn of listeners) {
       try {
@@ -358,6 +492,13 @@ export function createBrainAgeNet() {
       } catch (err) {
         console.error("[BrainAgeNet] listener error:", err);
       }
+    }
+  }
+
+  function clearAutoDeclineTimer() {
+    if (autoDeclineTimer !== null) {
+      clearTimeout(autoDeclineTimer);
+      autoDeclineTimer = null;
     }
   }
 
@@ -370,6 +511,51 @@ export function createBrainAgeNet() {
       clearTimeout(launchTimer);
       launchTimer = null;
     }
+    clearAutoDeclineTimer();
+  }
+
+  function triggerMissedBackgroundMatch() {
+    clearAutoDeclineTimer();
+    const missed = {
+      mode: state.mode || "calc30",
+      questionCount: state.questionCount || 30,
+      at: Date.now(),
+    };
+    leave({ returnToMenu: false });
+    state.missedMatch = missed;
+    emit();
+  }
+
+  function syncBackgroundAutoDecline() {
+    clearAutoDeclineTimer();
+    if (!state.backgroundQueue || state.backgroundAccepted || state.phase !== "countdown") {
+      state.autoDeclineAt = null;
+      state.autoDeclineTotalMs = 0;
+      return;
+    }
+    if (typeof state.countdownEndsAt !== "number") return;
+
+    const serverNowEst = Date.now() + state.clockOffsetMs;
+    const rawRemainingMs = Math.max(0, state.countdownEndsAt - serverNowEst);
+    const bufferMs = rawRemainingMs > 5000 ? 2000 : Math.min(500, Math.floor(rawRemainingMs * 0.2));
+    const waitMs = Math.max(0, rawRemainingMs - bufferMs);
+    const deadline = Date.now() + waitMs;
+
+    if (!state.autoDeclineTotalMs || waitMs > state.autoDeclineTotalMs) {
+      state.autoDeclineTotalMs = Math.max(1000, waitMs);
+    }
+    state.autoDeclineAt = deadline;
+
+    if (waitMs <= 50) {
+      triggerMissedBackgroundMatch();
+      return;
+    }
+    autoDeclineTimer = setTimeout(() => {
+      autoDeclineTimer = null;
+      if (state.backgroundQueue && !state.backgroundAccepted && state.phase === "countdown") {
+        triggerMissedBackgroundMatch();
+      }
+    }, waitMs);
   }
 
   function updateClockOffset(serverNow, rttMs = 0) {
@@ -490,6 +676,7 @@ export function createBrainAgeNet() {
       }
 
       case "room_state": {
+        const prevPhase = state.phase;
         if (typeof msg.serverNow === "number") updateClockOffset(msg.serverNow, state.rttMs || 0);
         state.roomCode = msg.roomCode || state.roomCode;
         state.isPrivate = Boolean(msg.isPrivate);
@@ -509,12 +696,30 @@ export function createBrainAgeNet() {
           state.standings = [];
           state.lastFinishRejected = null;
           inWasmMatch = false;
+          clearAutoDeclineTimer();
+          state.autoDeclineAt = null;
+          state.autoDeclineTotalMs = 0;
+        } else if (state.phase === "countdown" && state.backgroundQueue && !state.backgroundAccepted) {
+          if (prevPhase !== "countdown") {
+            state.matchFoundSeq += 1;
+            state.autoDeclineTotalMs = 0;
+          }
+          syncBackgroundAutoDecline();
         }
         emit();
         break;
       }
 
       case "match_start": {
+        // Never hijack a player's single-player session if they didn't accept a background match
+        if (state.backgroundQueue && !state.backgroundAccepted) {
+          triggerMissedBackgroundMatch();
+          return;
+        }
+        clearAutoDeclineTimer();
+        state.backgroundQueue = false;
+        state.autoDeclineAt = null;
+        state.autoDeclineTotalMs = 0;
         if (typeof msg.serverNow === "number") updateClockOffset(msg.serverNow, state.rttMs || 0);
         state.roomCode = msg.roomCode || state.roomCode;
         state.mode = msg.mode || state.mode;
@@ -642,6 +847,7 @@ export function createBrainAgeNet() {
         if (ws !== sock) return;
         state.status = "connected";
         state.error = null;
+        updateStatusPollingSchedule();
         sendJson({
           type: "join",
           name: myProfile.name,
@@ -691,6 +897,11 @@ export function createBrainAgeNet() {
 
         if (!wasIntentional) {
           state.status = "disconnected";
+          state.backgroundQueue = false;
+          state.backgroundAccepted = false;
+          state.queueStartedAt = null;
+          state.autoDeclineAt = null;
+          state.autoDeclineTotalMs = 0;
           state.error =
             ev.code === 4003
               ? "Client update required. Please refresh."
@@ -757,8 +968,14 @@ export function createBrainAgeNet() {
   }
 
   function recordConnectFailure(err) {
+    clearAutoDeclineTimer();
     state.status = "error";
     state.phase = "idle";
+    state.backgroundQueue = false;
+    state.backgroundAccepted = false;
+    state.queueStartedAt = null;
+    state.autoDeclineAt = null;
+    state.autoDeclineTotalMs = 0;
     state.error = err?.message || "Server offline -- check your connection.";
     emit();
   }
@@ -806,22 +1023,176 @@ export function createBrainAgeNet() {
     return data || { ok: true };
   }
 
+  function modeToQuestionCount(mode) {
+    if (mode === "calc50") return 50;
+    if (mode === "calc100") return 100;
+    return 30;
+  }
+
   async function joinPublic(mode = "calc30", opts = {}) {
     state.mode = mode;
+    state.questionCount = modeToQuestionCount(mode);
     state.status = "connecting";
     state.error = null;
+    state.missedMatch = null;
+    if (!opts._keepBackground) {
+      state.backgroundQueue = false;
+      state.backgroundAccepted = true;
+      state.queueStartedAt = null;
+      state.autoDeclineAt = null;
+      state.autoDeclineTotalMs = 0;
+    }
     emit();
     try {
       const assigned = await postApi("/api/matchmake", { mode });
       state.roomCode = assigned.roomCode;
       state.isPrivate = false;
-      state.questionCount = assigned.questionCount || 30;
+      state.questionCount = assigned.questionCount || modeToQuestionCount(mode);
       await openRoomSocket(assigned.wsPath, { ...opts, mode: assigned.mode });
       return { ...assigned, state: getState() };
     } catch (err) {
       recordConnectFailure(err);
       throw err;
     }
+  }
+
+  async function joinBackgroundQueue(mode = "calc30", opts = {}) {
+    state.backgroundQueue = true;
+    state.backgroundAccepted = false;
+    state.queueStartedAt = Date.now();
+    state.autoDeclineAt = null;
+    state.autoDeclineTotalMs = 0;
+    state.missedMatch = null;
+    return joinPublic(mode, { ...opts, _keepBackground: true });
+  }
+
+  function acceptBackgroundMatch() {
+    if (!state.backgroundQueue && state.phase !== "waiting" && state.phase !== "countdown") {
+      return false;
+    }
+    clearAutoDeclineTimer();
+    state.backgroundQueue = false;
+    state.backgroundAccepted = true;
+    state.autoDeclineAt = null;
+    state.autoDeclineTotalMs = 0;
+    state.missedMatch = null;
+    if (wasmMod && typeof wasmMod._web_net_set_vs_question_count === "function") {
+      wasmMod._web_net_set_vs_question_count(state.questionCount || 30);
+    }
+    if (state.phase === "countdown") {
+      setReady(true);
+    }
+    emit();
+    if (wasmMod) {
+      if (state.phase === "racing") {
+        launchMatchInWasm();
+      } else if (typeof wasmMod._web_lobby_enter_waiting_room === "function") {
+        const isLeft = Boolean(getIsLeftHanded && getIsLeftHanded());
+        wasmMod._web_lobby_enter_waiting_room(isLeft ? 1 : 0);
+      }
+    }
+    return true;
+  }
+
+  function openLobbyFromBackground() {
+    if (state.phase !== "waiting" && state.phase !== "countdown") return false;
+    clearAutoDeclineTimer();
+    state.backgroundQueue = false;
+    state.backgroundAccepted = true;
+    state.autoDeclineAt = null;
+    state.autoDeclineTotalMs = 0;
+    if (wasmMod && typeof wasmMod._web_net_set_vs_question_count === "function") {
+      wasmMod._web_net_set_vs_question_count(state.questionCount || 30);
+    }
+    emit();
+    if (wasmMod && typeof wasmMod._web_lobby_enter_waiting_room === "function") {
+      const isLeft = Boolean(getIsLeftHanded && getIsLeftHanded());
+      wasmMod._web_lobby_enter_waiting_room(isLeft ? 1 : 0);
+    }
+    return true;
+  }
+
+  function declineBackgroundMatch() {
+    leave({ returnToMenu: false });
+  }
+
+  function minimizeLobbyToBackground() {
+    if (state.isPrivate || state.phase !== "waiting") return false;
+    state.backgroundQueue = true;
+    state.backgroundAccepted = false;
+    state.queueStartedAt = state.queueStartedAt || Date.now();
+    state.autoDeclineAt = null;
+    state.autoDeclineTotalMs = 0;
+    state.missedMatch = null;
+    if (wasmMod && typeof wasmMod._web_lobby_minimize_to_title === "function") {
+      wasmMod._web_lobby_minimize_to_title();
+    }
+    emit();
+    return true;
+  }
+
+  function openPrivateFromAnywhere(action, mode = "calc30") {
+    const code = action === "create" ? 1 : action === "join" ? 2 : 0;
+    if (!code || !wasmMod) return false;
+    if (state.backgroundQueue || state.status === "connected" || state.status === "connecting") {
+      leave({ returnToMenu: false });
+    }
+    state.mode = mode;
+    state.questionCount = modeToQuestionCount(mode);
+    state.missedMatch = null;
+    const isLeft = Boolean(getIsLeftHanded && getIsLeftHanded());
+    if (typeof wasmMod._web_lobby_open_private_action === "function") {
+      wasmMod._web_lobby_open_private_action(code, state.questionCount, isLeft ? 1 : 0);
+    }
+    emit();
+    return true;
+  }
+
+  function setPlayerName(name) {
+    const clean = sanitizeClientName(name);
+    myProfile.name = clean;
+    savePlayerName(clean);
+    if (wasmMod) {
+      if (typeof wasmMod._web_lobby_set_player_name === "function") {
+        withWasmCString(wasmMod, clean, (ptr) => {
+          wasmMod._web_lobby_set_player_name(ptr);
+        });
+      }
+      if (typeof wasmMod._web_net_set_owner_info === "function") {
+        withWasmCString(wasmMod, clean, (ptr) => {
+          wasmMod._web_net_set_owner_info(ptr, clampFavColor(myProfile.favColor));
+        });
+      }
+    }
+    if (ws && ws.readyState === WebSocket.OPEN && (state.phase === "waiting" || state.phase === "countdown")) {
+      sendJson({
+        type: "join",
+        name: myProfile.name,
+        favColor: myProfile.favColor,
+        clientTag,
+        protocolVersion: PROTOCOL_VERSION,
+      });
+    }
+    emit();
+    return clean;
+  }
+
+  function clearMissedMatch() {
+    if (!state.missedMatch) return;
+    state.missedMatch = null;
+    emit();
+  }
+
+  function playAlertSfx(sfxId = 0x27) {
+    if (wasmMod && typeof wasmMod._web_lobby_play_alert_sfx === "function") {
+      try {
+        wasmMod._web_lobby_play_alert_sfx(sfxId);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   async function createPrivate(mode = "calc30", opts = {}) {
@@ -905,6 +1276,13 @@ export function createBrainAgeNet() {
     state.roster = [];
     state.standings = [];
     state.lastFinishRejected = null;
+    state.backgroundQueue = false;
+    state.backgroundAccepted = false;
+    state.queueStartedAt = null;
+    state.autoDeclineAt = null;
+    state.autoDeclineTotalMs = 0;
+    state.missedMatch = null;
+    updateStatusPollingSchedule();
     emit();
   }
 
@@ -987,6 +1365,67 @@ export function createBrainAgeNet() {
         case LOBBY_ACT_LEAVE:
           leave({ returnToMenu: false });
           break;
+        case LOBBY_ACT_MINIMIZE_BG:
+          minimizeLobbyToBackground();
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  function pollQueueActions(mod) {
+    if (!mod || typeof mod._web_queue_poll_action !== "function") return;
+    for (let guard = 0; guard < 8; guard++) {
+      const act = mod._web_queue_poll_action();
+      if (!act) break;
+      const arg = readWasmCString(mod, mod._web_queue_get_action_arg());
+      switch (act) {
+        case QUI_ACT_QUEUE_BG:
+          joinBackgroundQueue(arg || "calc30", myProfile).catch(() => {});
+          break;
+        case QUI_ACT_ACCEPT_MATCH:
+          if (typeof onBeforeMatchJump === "function") {
+            try { onBeforeMatchJump(); } catch { /* ignore */ }
+          }
+          acceptBackgroundMatch();
+          break;
+        case QUI_ACT_DECLINE_MATCH:
+          declineBackgroundMatch();
+          break;
+        case QUI_ACT_OPEN_LOBBY:
+          if (typeof onBeforeMatchJump === "function") {
+            try { onBeforeMatchJump(); } catch { /* ignore */ }
+          }
+          openLobbyFromBackground();
+          break;
+        case QUI_ACT_LEAVE_QUEUE:
+          leave({ returnToMenu: false });
+          break;
+        case QUI_ACT_CREATE_PRIV:
+          if (typeof onBeforeMatchJump === "function") {
+            try { onBeforeMatchJump(); } catch { /* ignore */ }
+          }
+          openPrivateFromAnywhere("create", arg || "calc30");
+          break;
+        case QUI_ACT_JOIN_CODE:
+          if (typeof onBeforeMatchJump === "function") {
+            try { onBeforeMatchJump(); } catch { /* ignore */ }
+          }
+          openPrivateFromAnywhere("join", arg || "calc30");
+          break;
+        case QUI_ACT_SET_NAME:
+          setPlayerName(arg);
+          break;
+        case QUI_ACT_CLEAR_MISSED:
+          clearMissedMatch();
+          break;
+        case QUI_ACT_REFRESH_POLL:
+          pollQueueStatusOnce();
+          break;
+        case QUI_ACT_SET_TAB_PREF:
+          setQueueTabInGame(arg !== "0");
+          break;
         default:
           break;
       }
@@ -1004,7 +1443,21 @@ export function createBrainAgeNet() {
       clearInterval(queuePollTimer);
       queuePollTimer = null;
     }
+    queuePollIntervalMs = 0;
     queuePollSeq++;
+  }
+
+  function applyQueueCounts(online, w30, w50, w100) {
+    const prev = state.queueCounts;
+    const changed =
+      prev.online !== online ||
+      prev.calc30 !== w30 ||
+      prev.calc50 !== w50 ||
+      prev.calc100 !== w100;
+    state.queueCounts = { online, calc30: w30, calc50: w50, calc100: w100 };
+    const code = online === true ? 1 : online === false ? 0 : -1;
+    pushQueueCountsToWasm(code, w30, w50, w100);
+    if (changed) emit();
   }
 
   async function pollQueueStatusOnce() {
@@ -1026,8 +1479,7 @@ export function createBrainAgeNet() {
       }
       if (seq !== queuePollSeq) return;
       if (!res || !res.ok) {
-        state.queueCounts = { online: false, calc30: 0, calc50: 0, calc100: 0 };
-        pushQueueCountsToWasm(0, 0, 0, 0);
+        applyQueueCounts(false, 0, 0, 0);
         return;
       }
       const data = await res.json();
@@ -1036,34 +1488,65 @@ export function createBrainAgeNet() {
         const w30 = Math.max(0, Number(data.queues.calc30?.waiting) || 0);
         const w50 = Math.max(0, Number(data.queues.calc50?.waiting) || 0);
         const w100 = Math.max(0, Number(data.queues.calc100?.waiting) || 0);
-        state.queueCounts = { online: true, calc30: w30, calc50: w50, calc100: w100 };
-        pushQueueCountsToWasm(1, w30, w50, w100);
+        applyQueueCounts(true, w30, w50, w100);
       } else {
-        state.queueCounts = { online: false, calc30: 0, calc50: 0, calc100: 0 };
-        pushQueueCountsToWasm(0, 0, 0, 0);
+        applyQueueCounts(false, 0, 0, 0);
       }
     } catch {
       if (seq !== queuePollSeq) return;
-      state.queueCounts = { online: false, calc30: 0, calc50: 0, calc100: 0 };
-      pushQueueCountsToWasm(0, 0, 0, 0);
+      applyQueueCounts(false, 0, 0, 0);
     }
   }
 
-  function startQueuePolling() {
+  function updateStatusPollingSchedule({ immediate = false } = {}) {
+    let targetMs = 0;
+    if (lastSceneId === SCENE_WIRELESS_MENU || desiredBgPollMode === "fast") {
+      targetMs = QUEUE_POLL_INTERVAL_MS;
+    } else if (desiredBgPollMode === "idle" && state.status !== "connected" && state.status !== "connecting") {
+      targetMs = BG_QUEUE_POLL_INTERVAL_MS;
+    }
+
+    if (targetMs === 0) {
+      stopQueuePolling();
+      return;
+    }
+    if (queuePollTimer !== null && queuePollIntervalMs === targetMs) {
+      if (immediate) pollQueueStatusOnce();
+      return;
+    }
     stopQueuePolling();
-    state.queueCounts = { online: null, calc30: 0, calc50: 0, calc100: 0 };
-    pushQueueCountsToWasm(-1, 0, 0, 0);
+    queuePollIntervalMs = targetMs;
+    if (lastSceneId === SCENE_WIRELESS_MENU && state.queueCounts.online === null) {
+      pushQueueCountsToWasm(-1, 0, 0, 0);
+    }
     pollQueueStatusOnce();
     queuePollTimer = setInterval(() => {
       pollQueueStatusOnce();
-    }, QUEUE_POLL_INTERVAL_MS);
+    }, targetMs);
   }
 
-  function attachWasm(mod, leftHandedFn) {
+  function startQueuePolling() {
+    updateStatusPollingSchedule({ immediate: true });
+  }
+
+  function setStatusPollMode(pollMode) {
+    const next = pollMode === "fast" || pollMode === "idle" ? pollMode : "off";
+    const changed = next !== desiredBgPollMode;
+    desiredBgPollMode = next;
+    updateStatusPollingSchedule({ immediate: changed && next === "fast" });
+  }
+
+  function attachWasm(mod, leftHandedFn, beforeJumpFn) {
     stopQueuePolling();
     lastSceneId = -1;
+    lastLobbySubState = -1;
+    lastQueueUiOpen = 0;
+    lastQueueSyncSec = -1;
+    state.sceneId = -1;
+    state.lobbySubState = -1;
     wasmMod = mod || null;
     getIsLeftHanded = typeof leftHandedFn === "function" ? leftHandedFn : () => false;
+    onBeforeMatchJump = typeof beforeJumpFn === "function" ? beforeJumpFn : null;
     inWasmMatch = false;
     lastLocalSeq = wasmMod ? wasmMod._web_net_get_local_packet_seq() >>> 0 : 0;
     lastProgressSent = -1;
@@ -1076,12 +1559,22 @@ export function createBrainAgeNet() {
         wasmMod._web_lobby_set_player_name(ptr);
       });
     }
+    if (wasmMod && typeof wasmMod._web_queue_set_tab_in_game === "function") {
+      wasmMod._web_queue_set_tab_in_game(queueTabInGame ? 1 : 0);
+    }
     syncLobbyToWasm();
+    syncQueueUiToWasm();
+    if (wasmMod) {
+      setStatusPollMode(typeof document !== "undefined" && document.hidden ? "off" : "idle");
+    }
   }
 
   function detachWasm() {
     stopQueuePolling();
     lastSceneId = -1;
+    lastLobbySubState = -1;
+    state.sceneId = -1;
+    state.lobbySubState = -1;
     wasmMod = null;
     inWasmMatch = false;
   }
@@ -1090,13 +1583,17 @@ export function createBrainAgeNet() {
     if (!mod) return;
 
     const curScene = typeof mod._web_get_current_scene === "function" ? mod._web_get_current_scene() : -1;
-    if (curScene !== lastSceneId) {
-      if (curScene === SCENE_WIRELESS_MENU) {
-        startQueuePolling();
-      } else if (lastSceneId === SCENE_WIRELESS_MENU) {
-        stopQueuePolling();
-      }
+    const curSub = typeof mod._web_lobby_get_substate === "function" ? mod._web_lobby_get_substate() : -1;
+    if (curScene !== lastSceneId || curSub !== lastLobbySubState) {
+      const prevScene = lastSceneId;
       lastSceneId = curScene;
+      lastLobbySubState = curSub;
+      state.sceneId = curScene;
+      state.lobbySubState = curSub;
+      if (curScene === SCENE_WIRELESS_MENU || prevScene === SCENE_WIRELESS_MENU) {
+        updateStatusPollingSchedule({ immediate: curScene === SCENE_WIRELESS_MENU });
+      }
+      emit();
     }
 
     // 1. Auto-enter ?room=XXXX invite link once boot logos reach SCENE_TITLE
@@ -1114,14 +1611,38 @@ export function createBrainAgeNet() {
       });
     }
 
-    // 2. Drain native DS Lobby -> JS action queue
+    // 2. Drain native DS Lobby & In-Game Queue Overlay -> JS action queues
     pollLobbyActions(mod);
+    pollQueueActions(mod);
 
-    // 3. Keep countdown seconds ticking cleanly inside DS Waiting Room
+    // 2b. Adjust /api/status polling cadence when in-game DS queue overlay opens/closes
+    if (typeof mod._web_queue_is_open === "function") {
+      const qOpen = mod._web_queue_is_open() ? 1 : 0;
+      if (qOpen !== lastQueueUiOpen) {
+        lastQueueUiOpen = qOpen;
+        const hidden = typeof document !== "undefined" && document.hidden;
+        setStatusPollMode(hidden ? "off" : qOpen ? "fast" : "idle");
+      }
+    }
+
+    // 3. Keep countdown & elapsed queue timers ticking cleanly inside DS UI
     if (state.phase === "countdown") {
       const sec = computeCountdownSec();
       if (sec !== lastLobbyCountdownSec) {
         syncLobbyToWasm();
+      }
+    }
+    if (state.backgroundQueue) {
+      const elapsedSec = state.queueStartedAt
+        ? Math.max(0, Math.floor((Date.now() - state.queueStartedAt) / 1000))
+        : 0;
+      const autoDeclineSec =
+        state.autoDeclineAt && state.phase === "countdown"
+          ? Math.max(0, Math.ceil((state.autoDeclineAt - Date.now()) / 1000))
+          : 0;
+      const key = elapsedSec * 1000 + autoDeclineSec;
+      if (key !== lastQueueSyncSec) {
+        syncQueueUiToWasm();
       }
     }
 
@@ -1149,8 +1670,14 @@ export function createBrainAgeNet() {
   }
 
   function handleKeyboardEvent(e) {
-    if (!wasmMod || typeof wasmMod._web_lobby_wants_keyboard !== "function") return false;
-    if (!wasmMod._web_lobby_wants_keyboard()) return false;
+    if (!wasmMod) return false;
+    const wantsLobby =
+      typeof wasmMod._web_lobby_wants_keyboard === "function" &&
+      Boolean(wasmMod._web_lobby_wants_keyboard());
+    const wantsQueue =
+      typeof wasmMod._web_queue_wants_keyboard === "function" &&
+      Boolean(wasmMod._web_queue_wants_keyboard());
+    if (!wantsLobby && !wantsQueue) return false;
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
 
     let code = 0;
@@ -1164,7 +1691,11 @@ export function createBrainAgeNet() {
     if (!code) return false;
 
     e.preventDefault();
-    wasmMod._web_lobby_key_input(code);
+    if (wantsQueue) {
+      wasmMod._web_queue_key_input(code);
+    } else {
+      wasmMod._web_lobby_key_input(code);
+    }
     return true;
   }
 
@@ -1198,6 +1729,24 @@ export function createBrainAgeNet() {
     };
   }
 
+  function inspectQueueUi() {
+    if (!wasmMod || typeof wasmMod._web_queue_get_anchor !== "function") return null;
+    return {
+      sceneId: wasmMod._web_get_current_scene(),
+      anchor: wasmMod._web_queue_get_anchor(),
+      slidePhase: typeof wasmMod._web_queue_get_slide_phase === "function" ? wasmMod._web_queue_get_slide_phase() : 0,
+      tabInGame: typeof wasmMod._web_queue_get_tab_in_game === "function" ? Boolean(wasmMod._web_queue_get_tab_in_game()) : true,
+      open: Boolean(wasmMod._web_queue_is_open()),
+      wantsKeyboard: Boolean(wasmMod._web_queue_wants_keyboard()),
+      toggleRect: {
+        x: wasmMod._web_queue_get_toggle_x(),
+        y: wasmMod._web_queue_get_toggle_y(),
+        w: wasmMod._web_queue_get_toggle_w(),
+        h: wasmMod._web_queue_get_toggle_h(),
+      },
+    };
+  }
+
   return {
     getServerUrl: () => serverUrl,
     getClientTag: () => clientTag,
@@ -1205,7 +1754,19 @@ export function createBrainAgeNet() {
     checkHealth,
     submitFeedback,
     refreshQueueStatus: pollQueueStatusOnce,
+    setStatusPollMode,
     joinPublic,
+    joinBackgroundQueue,
+    acceptBackgroundMatch,
+    declineBackgroundMatch,
+    openLobbyFromBackground,
+    minimizeLobbyToBackground,
+    openPrivateFromAnywhere,
+    setPlayerName,
+    setQueueTabInGame,
+    getQueueTabInGame,
+    clearMissedMatch,
+    playAlertSfx,
     createPrivate,
     joinPrivate,
     setReady,
@@ -1224,6 +1785,7 @@ export function createBrainAgeNet() {
     handleKeyboardEvent,
     inspectMatch,
     inspectLobby,
+    inspectQueueUi,
     // Test helpers for headless finish transmission without handwriting delay
     sendFinishForTest(frames) {
       if (finishSent) return false;

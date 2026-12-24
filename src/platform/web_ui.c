@@ -5,6 +5,7 @@
 #include "web_ui.h"
 #include "game/text_engine.h"
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Engine & NitroSDK font primitives */
@@ -330,4 +331,100 @@ void WebUi_BlitNftrTextTransient(const char *str, WebUiSetPxFn setPx, void *ctx,
                                  int bx, int by, int bw, int bh,
                                  const uint8_t ramp[4]) {
     WebUi_BlitNftrTextTransientAligned(str, setPx, ctx, bx, by, bw, bh, 0, ramp);
+}
+
+/* ---- Cached Shared NFTR Font (Zero Per-Frame Heap Allocation) ---- */
+
+static void           *g_shared_font_buf = 0;
+static TextFontContext g_shared_font_ctx;
+static int             g_shared_font_ready = 0;
+
+void WebUi_SharedFontReset(void) {
+    if (g_shared_font_buf) {
+        free(g_shared_font_buf);
+        g_shared_font_buf = 0;
+    }
+    memset(&g_shared_font_ctx, 0, sizeof(g_shared_font_ctx));
+    g_shared_font_ready = 0;
+}
+
+int WebUi_SharedFontEnsure(void) {
+    static const char *const kFontPath = "/data/Text/general_eu_14.NFTR";
+    uint32_t sz;
+    void *buf;
+
+    if (g_shared_font_ready) return 1;
+    sz = (FileLoader_GetUncompressedSize(kFontPath) + 3u) & ~3u;
+    if (sz == 0u || sz > 0x40000u) return 0;
+    buf = malloc(sz);
+    if (!buf) return 0;
+
+    FileLoader_ReadToBuffer(kFontPath, buf, sz, 0);
+    memset(&g_shared_font_ctx, 0, sizeof(g_shared_font_ctx));
+    NNS_G2dFontInitAuto(&g_shared_font_ctx, buf);
+    if (!g_shared_font_ctx.header || !g_shared_font_ctx.header->glyphs) {
+        free(buf);
+        return 0;
+    }
+    g_shared_font_buf = buf;
+    g_shared_font_ready = 1;
+    return 1;
+}
+
+int WebUi_MeasureTextShared(const char *str) {
+    if (!WebUi_SharedFontEnsure()) return 0;
+    return measure_font_str(&g_shared_font_ctx, str);
+}
+
+int WebUi_GetCapHeightShared(void) {
+    int minX = 4, maxX = 15;
+    if (!WebUi_SharedFontEnsure()) return 12;
+    get_cap_metrics(&g_shared_font_ctx, &minX, &maxX);
+    return maxX - minX + 1;
+}
+
+void WebUi_DrawTextShared(WebUiSetPxFn setPx, void *ctx,
+                          int px_left, int py_cap_top, const char *str,
+                          const uint8_t ramp[4]) {
+    if (!WebUi_SharedFontEnsure()) return;
+    draw_font_str(&g_shared_font_ctx, setPx, ctx, px_left, py_cap_top, str, ramp);
+}
+
+void WebUi_DrawTextCenteredShared(WebUiSetPxFn setPx, void *ctx,
+                                  int bx, int by, int bw, int bh, const char *str,
+                                  const uint8_t ramp[4]) {
+    if (!WebUi_SharedFontEnsure()) return;
+    draw_font_centered(&g_shared_font_ctx, setPx, ctx, bx, by, bw, bh, str, ramp);
+}
+
+void WebUi_DrawTextTruncatedShared(WebUiSetPxFn setPx, void *ctx,
+                                   int px_left, int by, int bh, int maxW, const char *str,
+                                   const uint8_t ramp[4]) {
+    int capMinX, capMaxX, capH, py_top;
+    char buf[64];
+    int len;
+
+    if (!WebUi_SharedFontEnsure() || !setPx || !str || !str[0] || maxW <= 0) return;
+    get_cap_metrics(&g_shared_font_ctx, &capMinX, &capMaxX);
+    capH = capMaxX - capMinX + 1;
+    py_top = by + (bh - capH) / 2;
+
+    if (measure_font_str(&g_shared_font_ctx, str) <= maxW) {
+        draw_font_str(&g_shared_font_ctx, setPx, ctx, px_left, py_top, str, ramp);
+        return;
+    }
+
+    len = (int)strlen(str);
+    if (len > 60) len = 60;
+    while (len > 0) {
+        memcpy(buf, str, (size_t)len);
+        buf[len] = '.';
+        buf[len + 1] = '.';
+        buf[len + 2] = '\0';
+        if (measure_font_str(&g_shared_font_ctx, buf) <= maxW) {
+            draw_font_str(&g_shared_font_ctx, setPx, ctx, px_left, py_top, buf, ramp);
+            return;
+        }
+        len--;
+    }
 }

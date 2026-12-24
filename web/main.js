@@ -341,6 +341,7 @@ const el = {
   setStylusNoteText: $("#set-stylus-note-text"),
   setStylusReset: $("#set-stylus-reset"),
   setSound: $("#set-sound"),
+  setQueueTab: $("#set-queue-tab"),
   setVolume: $("#set-volume"),
   setVolumeOut: $("#set-volume-out"),
   setMic: $("#set-mic"),
@@ -2580,7 +2581,11 @@ async function mountAndBootRom(romBytes, romMeta, { showToast = false } = {}) {
     wasmMod._web_audio_init(audioCtx.sampleRate);
   }
   wasmMod._web_boot();
-  net.attachWasm(wasmMod, () => state.layout === "book-left");
+  net.attachWasm(
+    wasmMod,
+    () => state.layout === "book-left",
+    () => flushSaveToStorage(true)
+  );
   wasmMod._web_set_mic_enabled(state.mic === "active" ? 1 : 0);
   syncKeysToWasm();
   resetAudioRing();
@@ -3400,6 +3405,15 @@ function setVolume(v) {
   render();
 }
 el.setSound.addEventListener("click", () => setSound(!state.sound));
+el.setQueueTab?.addEventListener("click", () => {
+  net.setQueueTabInGame(!net.getQueueTabInGame());
+  el.setQueueTab.setAttribute("aria-checked", String(net.getQueueTabInGame()));
+});
+net.onStateChange((ns) => {
+  if (el.setQueueTab && typeof ns.queueTabInGame === "boolean") {
+    el.setQueueTab.setAttribute("aria-checked", String(ns.queueTabInGame));
+  }
+});
 el.setVolume.addEventListener("input", () => {
   ensureAudioStarted();
   setVolume(parseInt(el.setVolume.value, 10));
@@ -3702,6 +3716,7 @@ function render() {
     state.sound ? "Sound on. Hold to mute." : "Sound muted. Hold to unmute."
   );
   el.setSound.setAttribute("aria-checked", String(state.sound));
+  if (el.setQueueTab) el.setQueueTab.setAttribute("aria-checked", String(net.getQueueTabInGame()));
   if (+el.setVolume.value !== state.volume) el.setVolume.value = String(state.volume);
   fillRange(el.setVolume);
   el.setVolume.style.opacity = state.sound ? "" : ".5";

@@ -7,6 +7,7 @@
 #include "web_data.h"
 #include "web_net.h"
 #include "web_lobby.h"
+#include "game_queue_ui.h"
 #include "hle/hle_internal.h"
 #include "hle/hle_mic.h"
 #include <stdint.h>
@@ -58,6 +59,7 @@ WEB_EXPORT int web_boot(void) {
     hle_mic_reset();
     WebNet_Reset();
     WebLobby_ResetAll();
+    GameQueueUi_Reset();
 
     if (!g_relocs_applied) {
         web_apply_relocs();
@@ -81,6 +83,7 @@ WEB_EXPORT uint32_t web_step_frame(void) {
     App_UpdateFrame();
     gpu3d_commit_frame();
     ppu2d_render_frame();
+    GameQueueUi_CompositeFrame(g_fb_main, g_fb_sub);
     g_frame_count++;
     return g_frame_count;
 }
@@ -358,6 +361,22 @@ WEB_EXPORT void web_lobby_open_invite(const char *roomCode) {
     WebLobby_OpenInvite(roomCode);
 }
 
+WEB_EXPORT void web_lobby_enter_waiting_room(int isLeftHanded) {
+    WebLobby_EnterWaitingRoom(isLeftHanded);
+}
+
+WEB_EXPORT void web_lobby_open_private_action(int action, int questionCount, int isLeftHanded) {
+    WebLobby_OpenPrivateAction(action, questionCount, isLeftHanded);
+}
+
+WEB_EXPORT void web_lobby_minimize_to_title(void) {
+    WebLobby_MinimizeToTitle();
+}
+
+WEB_EXPORT void web_lobby_play_alert_sfx(int sfxId) {
+    WebLobby_PlayAlertSfx(sfxId);
+}
+
 WEB_EXPORT int web_lobby_wants_keyboard(void) {
     return WebLobby_WantsKeyboard();
 }
@@ -372,4 +391,71 @@ WEB_EXPORT int web_lobby_get_substate(void) {
 
 WEB_EXPORT const char *web_lobby_get_room_code(void) {
     return WebLobby_GetRoomCode();
+}
+
+/* ---- Native DS In-Game Anywhere Queue Overlay Exports ---- */
+
+WEB_EXPORT void web_queue_sync_state(int phase, int questionCount, int playerCount,
+                                     int elapsedSec, int autoDeclineSec, int autoDeclineTotalSec,
+                                     int matchFoundSeq, int rttMs,
+                                     const char *playerName, const char *statusMsg) {
+    GameQueueUi_SyncState(phase, questionCount, playerCount, elapsedSec,
+                          autoDeclineSec, autoDeclineTotalSec, matchFoundSeq,
+                          rttMs, playerName, statusMsg);
+}
+
+WEB_EXPORT int web_queue_poll_action(void) {
+    return GameQueueUi_PollAction();
+}
+
+WEB_EXPORT const char *web_queue_get_action_arg(void) {
+    return GameQueueUi_GetActionArg();
+}
+
+WEB_EXPORT int web_queue_is_open(void) {
+    return GameQueueUi_IsOpen();
+}
+
+WEB_EXPORT void web_queue_set_open(int open) {
+    GameQueueUi_SetOpen(open);
+}
+
+WEB_EXPORT int web_queue_get_anchor(void) {
+    return GameQueueUi_GetAnchorKind();
+}
+
+WEB_EXPORT int web_queue_get_slide_phase(void) {
+    return GameQueueUi_GetSlidePhase();
+}
+
+WEB_EXPORT void web_queue_set_tab_in_game(int enabled) {
+    GameQueueUi_SetTabInGame(enabled);
+}
+
+WEB_EXPORT int web_queue_get_tab_in_game(void) {
+    return GameQueueUi_GetTabInGame();
+}
+
+WEB_EXPORT int web_queue_get_toggle_x(void) {
+    int x = 0; GameQueueUi_GetToggleRect(&x, 0, 0, 0); return x;
+}
+
+WEB_EXPORT int web_queue_get_toggle_y(void) {
+    int y = 0; GameQueueUi_GetToggleRect(0, &y, 0, 0); return y;
+}
+
+WEB_EXPORT int web_queue_get_toggle_w(void) {
+    int w = 0; GameQueueUi_GetToggleRect(0, 0, &w, 0); return w;
+}
+
+WEB_EXPORT int web_queue_get_toggle_h(void) {
+    int h = 0; GameQueueUi_GetToggleRect(0, 0, 0, &h); return h;
+}
+
+WEB_EXPORT int web_queue_wants_keyboard(void) {
+    return GameQueueUi_WantsKeyboard();
+}
+
+WEB_EXPORT void web_queue_key_input(int keyCode) {
+    GameQueueUi_KeyInput(keyCode);
 }
