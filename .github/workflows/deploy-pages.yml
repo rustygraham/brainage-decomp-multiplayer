@@ -37,6 +37,7 @@ jobs:
           MP_CLIENT_TAG: ${{ vars.MP_CLIENT_TAG }}
         run: |
           python3 tools/build_wasm.py --jobs "$(nproc)" --copy-web --mp-server-url "${MP_SERVER_URL}" --client-tag "${MP_CLIENT_TAG:-byor}"
+          python3 tools/generate_og_card.py --out web/wasm/og-card.png
           touch web/.nojekyll
 
       - name: Upload GitHub Pages artifact
