@@ -254,6 +254,7 @@ const state = {
   devInspectorOpen: saved.devInspectorOpen ?? true,
   devSettingsOpen: saved.devSettingsOpen ?? true,
   sram: "Clean",                                   // 'Clean' | 'Dirty' | 'Saved'
+  rememberRom: saved.rememberRom === true,         // opt-in local ROM caching
   storagePersisted: null,                          // null | true | false
   backups: [],                                     // cached metadata list [{ id, ts, reason, dayKey }]
   metrics: null,
@@ -272,6 +273,7 @@ const persist = () =>
     pos: state.pos,
     devInspectorOpen: state.devInspectorOpen,
     devSettingsOpen: state.devSettingsOpen,
+    rememberRom: state.rememberRom,
   });
 const persistFlag = (k, v) => store.set({ ...store.get(), [k]: v });
 
@@ -352,6 +354,16 @@ const el = {
   setBackupWrap: $("#set-backup-wrap"),
   setBackupSelect: $("#set-sav-backup-select"),
   setBackupRestore: $("#set-sav-restore"),
+  romRememberCheck: $("#rom-remember-check"),
+  romRememberNote: $("#rom-remember-note"),
+  setRomRemember: $("#set-rom-remember"),
+  setRomRememberNote: $("#set-rom-remember-note"),
+  fullscreenHint: $("#fullscreen-hint"),
+  fullscreenHintBtn: $("#fullscreen-hint-btn"),
+  fullscreenHintTip: $("#fullscreen-hint-tip"),
+  fullscreenHintDismiss: $("#fullscreen-hint-dismiss"),
+  setFullscreenRow: $("#set-fullscreen-row"),
+  setFullscreenBtn: $("#set-fullscreen-btn"),
   setStorageBadge: $("#set-storage-badge"),
   setStorageNote: $("#set-storage-note"),
   setPwaSection: $("#set-pwa-section"),
@@ -579,14 +591,89 @@ function isStandalonePwa() {
   );
 }
 
-function isIosSafari() {
+function detectBrowserProfile() {
   const ua = navigator.userAgent || "";
   const isIos =
     /iPad|iPhone|iPod/.test(ua) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const isWebkit = /WebKit/i.test(ua);
-  const isOtherIosBrowser = /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
-  return isIos && isWebkit && !isOtherIosBrowser;
+  const isAndroid = /Android/i.test(ua);
+  const isFirefox = /Firefox|FxiOS/i.test(ua);
+  const isEdge = /EdgA|EdgiOS|Edg\//i.test(ua);
+  const isChrome = /Chrome|CriOS/i.test(ua) && !isEdge;
+  const isSafari = isIos && /WebKit/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return { isIos, isAndroid, isFirefox, isChrome, isEdge, isSafari };
+}
+
+function isIosSafari() {
+  return detectBrowserProfile().isSafari;
+}
+
+function supportsFullscreen() {
+  const docEl = document.documentElement;
+  return Boolean(
+    (document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+    (typeof docEl?.requestFullscreen === "function" || typeof docEl?.webkitRequestFullscreen === "function")
+  );
+}
+
+function isFullscreenActive() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+async function toggleFullscreen() {
+  try {
+    if (isFullscreenActive()) {
+      if (typeof document.exitFullscreen === "function") await document.exitFullscreen();
+      else if (typeof document.webkitExitFullscreen === "function") await document.webkitExitFullscreen();
+    } else {
+      const docEl = document.documentElement;
+      if (typeof docEl.requestFullscreen === "function") {
+        await docEl.requestFullscreen({ navigationUI: "hide" });
+      } else if (typeof docEl.webkitRequestFullscreen === "function") {
+        await docEl.webkitRequestFullscreen();
+      }
+    }
+  } catch (err) {
+    console.warn("[brainage-web] Fullscreen toggle failed:", err);
+  } finally {
+    renderFullscreenUi();
+    requestLayout();
+  }
+}
+
+function renderFullscreenUi() {
+  const standalone = isStandalonePwa();
+  const fsActive = isFullscreenActive();
+  const canFs = supportsFullscreen();
+  const bp = detectBrowserProfile();
+
+  if (el.setFullscreenRow && el.setFullscreenBtn) {
+    el.setFullscreenRow.hidden = standalone || !canFs;
+    el.setFullscreenBtn.querySelector("span").textContent = fsActive ? "Exit full screen" : "Full screen";
+    el.setFullscreenBtn.querySelector("use")?.setAttribute("href", fsActive ? "#i-fullscreen-exit" : "#i-fullscreen");
+  }
+
+  if (el.fullscreenHint && el.fullscreenHintBtn && el.fullscreenHintTip) {
+    if (standalone || fsActive || store.get().fullscreenHintDismissed) {
+      el.fullscreenHint.hidden = true;
+    } else if (canFs) {
+      el.fullscreenHint.hidden = false;
+      el.fullscreenHintBtn.hidden = false;
+      el.fullscreenHintTip.hidden = true;
+    } else if (bp.isSafari) {
+      el.fullscreenHint.hidden = false;
+      el.fullscreenHintBtn.hidden = true;
+      el.fullscreenHintTip.hidden = false;
+      el.fullscreenHintTip.textContent = "Tap aA → Hide Toolbar, or Share → Add to Home Screen";
+    } else if (bp.isIos) {
+      el.fullscreenHint.hidden = false;
+      el.fullscreenHintBtn.hidden = true;
+      el.fullscreenHintTip.hidden = false;
+      el.fullscreenHintTip.textContent = "Share → Add to Home Screen for full screen";
+    } else {
+      el.fullscreenHint.hidden = true;
+    }
+  }
 }
 
 async function refreshStorageStatus() {
@@ -607,20 +694,61 @@ async function refreshStorageStatus() {
   renderStorageStatus();
 }
 
-async function requestPersistentStorageOnce() {
-  if (storagePersistRequested) return;
+async function requestPersistentStorage() {
+  if (state.storagePersisted === true) return true;
   storagePersistRequested = true;
   if (navigator.storage && typeof navigator.storage.persist === "function") {
     try {
       const granted = await navigator.storage.persist();
       state.storagePersisted = Boolean(granted) || isStandalonePwa();
     } catch {
-      await refreshStorageStatus();
-      return;
+      await renderRememberRomUi();
+renderFullscreenUi();
+refreshStorageStatus();
+      return Boolean(state.storagePersisted);
     }
     renderStorageStatus();
+    return Boolean(state.storagePersisted);
+  }
+  await refreshStorageStatus();
+  return Boolean(state.storagePersisted);
+}
+
+function renderRememberRomUi() {
+  const on = Boolean(state.rememberRom);
+  if (el.romRememberCheck) el.romRememberCheck.checked = on;
+  if (el.romRememberNote) el.romRememberNote.hidden = !on;
+  if (el.setRomRemember) el.setRomRemember.checked = on;
+  if (el.setRomRememberNote) el.setRomRememberNote.hidden = !on || state.storagePersisted === true;
+}
+
+async function setRememberRom(enabled) {
+  state.rememberRom = Boolean(enabled);
+  persist();
+  renderRememberRomUi();
+  if (state.rememberRom) {
+    await requestPersistentStorage();
+    renderRememberRomUi();
+    if (currentRomBytes && state.rom) {
+      try {
+        await dbSet(KEY_ROM, currentRomBytes);
+        await dbSet(KEY_ROM_META, {
+          name: state.rom.name,
+          size: state.rom.size,
+          verified: state.rom.verified,
+        });
+        toast("ROM saved locally for future visits", "check");
+      } catch (err) {
+        console.warn("[brainage-web] Failed to cache ROM:", err);
+      }
+    }
   } else {
-    await refreshStorageStatus();
+    try {
+      await dbDel(KEY_ROM);
+      await dbDel(KEY_ROM_META);
+    } catch (err) {
+      console.warn("[brainage-web] Failed to clear cached ROM:", err);
+    }
   }
 }
 
@@ -638,27 +766,47 @@ function renderStorageStatus() {
     el.setStorageBadge.lastChild.textContent = "Checking…";
     el.setStorageNote.hidden = true;
   }
+  renderRememberRomUi();
 }
 
 /* ======================================================================
    PWA Install App UI & Service Worker Registration
    ====================================================================== */
 function renderPwaInstallUi() {
+  renderFullscreenUi();
   if (isStandalonePwa()) {
     el.setPwaSection.hidden = true;
     return;
   }
+  const bp = detectBrowserProfile();
+  const canFs = supportsFullscreen();
+  let hasGuide = false;
+
   if (deferredInstallPrompt) {
-    el.setPwaSection.hidden = false;
     el.setPwaPromptRow.hidden = false;
     el.setPwaIosGuide.hidden = true;
-  } else if (isIosSafari()) {
-    el.setPwaSection.hidden = false;
+    hasGuide = true;
+  } else if (bp.isSafari) {
     el.setPwaPromptRow.hidden = true;
+    el.setPwaIosGuide.textContent = "iOS Safari: tap aA → Hide Toolbar, or Share → Add to Home Screen for full-screen offline play.";
     el.setPwaIosGuide.hidden = false;
+    hasGuide = true;
+  } else if (bp.isAndroid && bp.isFirefox) {
+    el.setPwaPromptRow.hidden = true;
+    el.setPwaIosGuide.textContent = "Firefox Android: tap Full screen above, or tap ⋮ → Add app to Home screen to hide the browser bar permanently.";
+    el.setPwaIosGuide.hidden = false;
+    hasGuide = true;
+  } else if (bp.isIos) {
+    el.setPwaPromptRow.hidden = true;
+    el.setPwaIosGuide.textContent = "Tap Share → Add to Home Screen for full-screen offline play.";
+    el.setPwaIosGuide.hidden = false;
+    hasGuide = true;
   } else {
-    el.setPwaSection.hidden = true;
+    el.setPwaPromptRow.hidden = true;
+    el.setPwaIosGuide.hidden = true;
   }
+
+  el.setPwaSection.hidden = !(canFs || hasGuide);
 }
 
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -896,11 +1044,14 @@ function layout() {
   else layoutFloat();
 }
 
+const isCompactLandscape = () => mode() === "compact" && matchMedia("(orientation: landscape)").matches;
+
 function layoutCompact() {
   el.book.style.transform = "";
+  const trimY = isCompactLandscape();
   const box = contentBox(activeStage());
-  const s = fitScale(Math.max(box.w, 120), Math.max(box.h, 90), true);
-  applyMetrics(metrics(s, true), box);
+  const s = fitScale(Math.max(box.w - 2, 120), Math.max(box.h - 2, 90), trimY);
+  applyMetrics(metrics(s, trimY), box);
   syncScaleReadouts();
 }
 
@@ -1988,7 +2139,6 @@ async function persistSaveToDb({ urgent = false } = {}) {
     state.sram = "Saved";
     renderSramBadge();
     if (!urgent) {
-      requestPersistentStorageOnce();
       saveBackupSnapshot(copy, "Daily backup", { dailyOnce: true });
     }
   } catch (err) {
@@ -2426,10 +2576,9 @@ async function mountAndBootRom(romBytes, romMeta, { showToast = false } = {}) {
   renderScreens();
   render();
   renderBackupControls();
-  requestPersistentStorageOnce();
   startLoop();
   if (showToast) {
-    toast("ROM verified · cached locally", "check");
+    toast(state.rememberRom ? "ROM verified · saved locally" : "ROM verified · loaded locally", "check");
   }
 }
 
@@ -2493,10 +2642,16 @@ async function handleRomFile(file) {
       return;
     }
 
-    // Step 3: Cache verified ROM locally in IndexedDB and unfold the book
+    // Step 3: Cache verified ROM in IndexedDB only when the user opted in
     const meta = { name: file.name, size: bytes.length, sha256: sha, verified: true };
-    await dbSet(KEY_ROM, bytes);
-    await dbSet(KEY_ROM_META, meta);
+    if (state.rememberRom) {
+      await requestPersistentStorage();
+      await dbSet(KEY_ROM, bytes);
+      await dbSet(KEY_ROM_META, meta);
+    } else {
+      await dbDel(KEY_ROM);
+      await dbDel(KEY_ROM_META);
+    }
 
     state.gate = "success";
     render();
@@ -2512,6 +2667,16 @@ async function handleRomFile(file) {
 }
 
 el.romInput.addEventListener("change", () => handleRomFile(el.romInput.files?.[0]));
+el.romRememberCheck?.addEventListener("change", () => setRememberRom(el.romRememberCheck.checked));
+el.setRomRemember?.addEventListener("change", () => setRememberRom(el.setRomRemember.checked));
+el.fullscreenHintBtn?.addEventListener("click", () => toggleFullscreen());
+el.setFullscreenBtn?.addEventListener("click", () => toggleFullscreen());
+el.fullscreenHintDismiss?.addEventListener("click", () => {
+  el.fullscreenHint.classList.add("is-dismissed");
+  persistFlag("fullscreenHintDismissed", true);
+});
+document.addEventListener("fullscreenchange", () => { renderFullscreenUi(); requestLayout(); });
+document.addEventListener("webkitfullscreenchange", () => { renderFullscreenUi(); requestLayout(); });
 el.savInput.addEventListener("change", () => importSaveFile(el.savInput.files?.[0]));
 
 // Window-wide drag & drop
@@ -3588,8 +3753,13 @@ registerServiceWorker();
   await loadBackupsMeta();
 
   try {
-    const cached = await dbGet(KEY_ROM);
+    const cached = saved.rememberRom === false ? null : await dbGet(KEY_ROM);
     if (cached && cached.byteLength > 0x200) {
+      if (!state.rememberRom) {
+        state.rememberRom = true;
+        persist();
+        renderRememberRomUi();
+      }
       const meta = (await dbGet(KEY_ROM_META)) || {
         name: "Brain Age (USA) (Rev 1).nds",
         size: cached.byteLength,

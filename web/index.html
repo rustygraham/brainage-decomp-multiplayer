@@ -4,22 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#4A6B8A">
-  <meta name="description" content="Play Brain Age (USA Rev 1) in your browser with single-player offline PWA and 2–16 player online Calculation Battle. Bring your own ROM — processed 100% locally.">
+  <meta name="theme-color" content="#3D5A7A">
+  <meta name="description" content="The full Brain Age Nintendo DS game in your browser — singleplayer plus online multiplayer for up to 16 players. Bring your own ROM.">
   <link rel="canonical" href="https://brainage.grahamrust.me/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Brain Age Online">
-  <meta property="og:title" content="Brain Age Online — Web Port &amp; 2–16 Player Calculation Battle">
-  <meta property="og:description" content="Play Brain Age (USA Rev 1) in your browser with single-player offline PWA and 2–16 player online Calculation Battle. Bring your own ROM — processed 100% locally.">
+  <meta property="og:title" content="Brain Age Online">
+  <meta property="og:description" content="The full Brain Age Nintendo DS game in your browser — singleplayer plus online multiplayer for up to 16 players. Bring your own ROM.">
   <meta property="og:url" content="https://brainage.grahamrust.me/">
   <meta property="og:image" content="https://brainage.grahamrust.me/wasm/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Brain Age Online — Clean-room WebAssembly port with 2–16 player online Calculation Battle">
+  <meta property="og:image:alt" content="Play Brain Age — Singleplayer + Multiplayer up to 16 players. Bring your own ROM.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Brain Age Online — Web Port &amp; 2–16 Player Calculation Battle">
-  <meta name="twitter:description" content="Play Brain Age (USA Rev 1) in your browser with single-player offline PWA and 2–16 player online Calculation Battle. Bring your own ROM — 100% local.">
+  <meta name="twitter:title" content="Brain Age Online">
+  <meta name="twitter:description" content="The full Brain Age Nintendo DS game in your browser — singleplayer plus online multiplayer for up to 16 players. Bring your own ROM.">
   <meta name="twitter:image" content="https://brainage.grahamrust.me/wasm/og-card.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -79,6 +79,8 @@
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17.5 10.5h.01M8 14h8"/></symbol>
       <symbol id="i-install" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M12 7.5v7M9 11.5l3 3 3-3M9 17.5h6"/></symbol>
+      <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+      <symbol id="i-fullscreen-exit" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
     </defs>
   </svg>
 
@@ -148,6 +150,15 @@
         <span>Turn your phone sideways for larger pages</span>
         <button id="rotate-hint-dismiss" class="icon-btn icon-btn--xs" type="button" aria-label="Dismiss hint"><svg class="icon"><use href="#i-close"/></svg></button>
       </p>
+
+      <div id="fullscreen-hint" class="fullscreen-hint" hidden>
+        <button id="fullscreen-hint-btn" class="fullscreen-hint__btn" type="button" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-fullscreen"/></svg>
+          <span>Full screen</span>
+        </button>
+        <span id="fullscreen-hint-tip" class="fullscreen-hint__tip" hidden></span>
+        <button id="fullscreen-hint-dismiss" class="icon-btn icon-btn--xs" type="button" aria-label="Dismiss full screen tip"><svg class="icon"><use href="#i-close"/></svg></button>
+      </div>
     </div>
 
     <!-- Floating Quick Toolbar (4 balanced press-and-hold buttons) -->
@@ -275,9 +286,19 @@
             </div>
           </div>
 
+          <div class="rom-remember">
+            <label class="rom-remember__label">
+              <input id="rom-remember-check" type="checkbox">
+              <span>Keep ROM loaded between visits</span>
+            </label>
+            <p id="rom-remember-note" class="rom-remember__note" hidden>
+              Enable persistent storage when prompted by your browser so this option can keep the ROM saved.
+            </p>
+          </div>
+
           <p class="cover-privacy">
             <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
-            <span><strong>100% local processing.</strong> Your ROM is verified and cached privately in this browser. View source on <a class="inline-link" href="https://github.com/rustygraham/brainage-decomp-multiplayer" target="_blank" rel="noopener noreferrer" data-github-link>GitHub</a></span>
+            <span><strong>100% local processing.</strong> Your ROM stays privately on this device. View source on <a class="inline-link" href="https://github.com/rustygraham/brainage-decomp-multiplayer" target="_blank" rel="noopener noreferrer" data-github-link>GitHub</a></span>
           </p>
           <div class="cover-foot">
             <p>Use a backup dumped from your own cartridge.</p>
@@ -461,6 +482,14 @@
         </div>
 
         <div class="storage-box">
+          <div class="row rom-remember-set">
+            <label for="set-rom-remember" class="row__label">
+              Keep ROM loaded
+              <small id="set-rom-remember-sub">Save ROM between visits (requires persistent storage)</small>
+            </label>
+            <label class="switch"><input id="set-rom-remember" type="checkbox"><i></i></label>
+          </div>
+          <p id="set-rom-remember-note" class="inline-note" hidden>Enable persistent storage when prompted by your browser so this option can keep the ROM saved.</p>
           <div class="row__head">
             <span class="row__label">Browser storage</span>
             <span id="set-storage-badge" class="badge" data-state="neutral"><i></i>Checking…</span>
@@ -469,9 +498,13 @@
         </div>
       </section>
 
-      <!-- Install App (hidden when already installed/standalone or unsupported) -->
+      <!-- Full Screen & Install App (browser-aware; hidden when already standalone PWA) -->
       <section id="set-pwa-section" class="set-section" aria-labelledby="sec-pwa" hidden>
-        <h3 id="sec-pwa">Install App</h3>
+        <h3 id="sec-pwa">Full Screen &amp; App</h3>
+        <div id="set-fullscreen-row" class="row" hidden>
+          <span class="row__label">Hide browser bar<small>Use full screen in landscape for larger pages</small></span>
+          <button id="set-fullscreen-btn" class="btn btn-sm" type="button"><svg class="icon"><use href="#i-fullscreen"/></svg><span>Full screen</span></button>
+        </div>
         <div id="set-pwa-prompt-row" class="row" hidden>
           <span class="row__label">Offline full-screen app<small>Install on your home screen or desktop</small></span>
           <button id="set-pwa-install" class="btn btn-sm btn--ink" type="button"><svg class="icon"><use href="#i-install"/></svg>Install App</button>

@@ -8,21 +8,21 @@ import tempfile
 from pathlib import Path
 
 BRAIN_SVG = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="40" height="40">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="248" height="248" style="flex:0 0 auto;display:block;" aria-hidden="true">
   <defs>
-    <linearGradient id="steelBlue" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#537596" />
-      <stop offset="100%" stop-color="#3E5C78" />
+    <linearGradient id="steelBlue_og" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4D6E8F" />
+      <stop offset="100%" stop-color="#36526E" />
     </linearGradient>
-    <clipPath id="tileClip"><rect x="1" y="1" width="30" height="30" rx="7" /></clipPath>
+    <clipPath id="tileClip_og"><rect x="1" y="1" width="30" height="30" rx="7" /></clipPath>
   </defs>
-  <g clip-path="url(#tileClip)">
-    <rect x="1" y="1" width="15" height="30" fill="#F4F7FA" />
-    <rect x="16" y="1" width="15" height="30" fill="url(#steelBlue)" />
-    <path fill="url(#steelBlue)" d="M15.2 8.2C15.2 5.9 13.6 4.8 11.6 4.8 9.3 4.8 7.6 6.2 7.6 8.3 5.4 8.5 4.2 10.1 4.2 12.2 4.2 14.1 5.0 15.3 6.2 16.0 5.0 16.7 4.2 17.9 4.2 19.8 4.2 21.9 5.4 23.5 7.6 23.7 7.6 25.8 9.3 27.2 11.6 27.2 13.6 27.2 15.2 26.1 15.2 23.8V8.2Z" />
+  <g clip-path="url(#tileClip_og)">
+    <rect x="1" y="1" width="15" height="30" fill="#FFFFFF" />
+    <rect x="16" y="1" width="15" height="30" fill="url(#steelBlue_og)" />
+    <path fill="url(#steelBlue_og)" d="M15.2 8.2C15.2 5.9 13.6 4.8 11.6 4.8 9.3 4.8 7.6 6.2 7.6 8.3 5.4 8.5 4.2 10.1 4.2 12.2 4.2 14.1 5.0 15.3 6.2 16.0 5.0 16.7 4.2 17.9 4.2 19.8 4.2 21.9 5.4 23.5 7.6 23.7 7.6 25.8 9.3 27.2 11.6 27.2 13.6 27.2 15.2 26.1 15.2 23.8V8.2Z" />
     <path fill="#FFFFFF" d="M16.8 8.2C16.8 5.9 18.4 4.8 20.4 4.8 22.7 4.8 24.4 6.2 24.4 8.3 26.6 8.5 27.8 10.1 27.8 12.2 27.8 14.1 27.0 15.3 25.8 16.0 27.0 16.7 27.8 17.9 27.8 19.8 27.8 21.9 26.6 23.5 24.4 23.7 24.4 25.8 22.7 27.2 20.4 27.2 18.4 27.2 16.8 26.1 16.8 23.8V8.2Z" />
   </g>
-  <rect x="1.5" y="1.5" width="29" height="29" rx="6.5" fill="none" stroke="#94A3B8" stroke-opacity="0.4" stroke-width="1" />
+  <rect x="1.5" y="1.5" width="29" height="29" rx="6.5" fill="none" stroke="#9FB0C3" stroke-width="1.5" />
 </svg>
 """
 
@@ -31,127 +31,64 @@ CARD_HTML = f"""<!doctype html>
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
 html, body {{
   width: 1200px; height: 630px; overflow: hidden;
-  font-family: "Inter", "Segoe UI", "Liberation Sans", "DejaVu Sans", system-ui, -apple-system, sans-serif;
-  color: #18202B;
-  background:
-    radial-gradient(900px 560px at 14% 8%, rgba(255,255,255,0.92), rgba(238,241,245,0) 70%),
-    radial-gradient(640px 520px at 88% 92%, rgba(74,107,138,0.13), rgba(238,241,245,0) 70%),
-    radial-gradient(circle, rgba(24,32,43,0.065) 1px, transparent 1px),
-    #EEF1F5;
-  background-size: 100% 100%, 100% 100%, 24px 24px, 100% 100%;
+  font-family: "Inter", "Segoe UI Variable Display", "Segoe UI", "Liberation Sans", "DejaVu Sans", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: #EEF2F7;
+  color: #111827;
 }}
-.frame {{
-  width: 100%; height: 100%; padding: 56px 64px;
-  display: flex; align-items: center; justify-content: space-between; gap: 48px;
+.mono {{
+  font-family: "DejaVu Sans Mono", "Liberation Mono", "Cascadia Mono", "Consolas", monospace;
+}}
+.card {{
   position: relative;
+  width: 1200px; height: 630px;
+  padding: 64px 76px 56px 84px;
+  display: flex; align-items: center; gap: 52px;
 }}
-.left {{ flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; }}
-.eyebrow {{
-  display: inline-flex; align-items: center; gap: 14px; align-self: flex-start;
-  padding: 8px 18px 8px 10px; border-radius: 999px;
-  background: rgba(255,255,255,0.88); border: 1px solid rgba(24,32,43,0.10);
-  box-shadow: 0 2px 10px -4px rgba(15,23,42,0.12); margin-bottom: 24px;
+.top-band {{
+  position: absolute; left: 0; right: 0; top: 0; height: 14px;
+  background: #3D5A7A;
 }}
-.eyebrow-text {{
-  font-family: "DejaVu Sans Mono", "Liberation Mono", "Consolas", monospace;
-  font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: #3B5874;
+.stack {{
+  display: flex; flex-direction: column; align-items: flex-start;
+  flex: 1 1 auto; min-width: 0;
 }}
-h1 {{
-  font-size: 60px; font-weight: 800; line-height: 1.04; letter-spacing: -0.03em;
-  color: #18202B; margin-bottom: 14px;
+.title {{
+  font-size: 92px; font-weight: 850; line-height: 1.0;
+  letter-spacing: -0.036em; color: #111827;
+  white-space: nowrap;
 }}
-h1 .accent {{ color: #4A6B8A; }}
+.support {{
+  margin-top: 20px;
+  font-size: 36px; font-weight: 700; line-height: 1.18;
+  letter-spacing: -0.02em; color: #3D5A7A;
+  white-space: nowrap;
+}}
 .sub {{
-  font-size: 23px; font-weight: 500; line-height: 1.42; color: #424E60;
-  max-width: 590px; margin-bottom: 32px;
+  margin-top: 16px;
+  font-size: 34px; font-weight: 600; line-height: 1.15;
+  letter-spacing: -0.014em; color: #3B4B5C;
+  white-space: nowrap;
 }}
-.chips {{ display: flex; flex-wrap: wrap; gap: 10px; }}
-.chip {{
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 9px 15px; border-radius: 10px; background: #FFFFFF;
-  border: 1px solid rgba(24,32,43,0.10); box-shadow: 0 2px 6px -2px rgba(15,23,42,0.08);
-  font-size: 15px; font-weight: 700; color: #273444;
+.cta-pill {{
+  margin-top: 34px;
+  display: inline-flex; align-items: center; gap: 16px;
+  background: #3D5A7A; color: #FFFFFF;
+  padding: 20px 36px; border-radius: 999px;
+  font-size: 36px; font-weight: 700; letter-spacing: -0.02em; line-height: 1;
 }}
-.chip--accent {{ background: #4A6B8A; color: #FFFFFF; border-color: #3B5874; }}
-.dot {{ width: 8px; height: 8px; border-radius: 50%; background: #1E7E4E; }}
-.chip--accent .dot {{ background: #8EE4B5; }}
-.visual {{ flex: 0 0 auto; display: flex; align-items: center; justify-content: center; }}
-.book-card {{
-  width: 368px; height: 404px; border-radius: 22px;
-  background: linear-gradient(180deg, #FFFFFF 0%, #F5F8FB 68%);
-  border: 1px solid rgba(24,32,43,0.13);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 24px 48px -18px rgba(15,23,42,0.24), 0 4px 12px -4px rgba(15,23,42,0.08);
-  padding: 16px; display: flex; gap: 12px;
-}}
-.page {{
-  flex: 1; border-radius: 12px; background: #FFFFFF;
-  border: 1px solid rgba(24,32,43,0.09); box-shadow: inset 0 1px 3px rgba(15,23,42,0.05);
-  padding: 18px 15px; display: flex; flex-direction: column; justify-content: space-between;
-}}
-.page--ruled {{
-  background-image: linear-gradient(to bottom, transparent 27px, rgba(74,107,138,0.10) 28px);
-  background-size: 100% 28px;
-}}
-.spine {{ width: 8px; border-radius: 99px; background: linear-gradient(180deg, #DDE4EC, #CFD8E3, #DDE4EC); }}
-.pg-tag {{
-  font-family: "DejaVu Sans Mono", "Liberation Mono", "Consolas", monospace;
-  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #616E82;
-}}
-.eq {{ font-size: 25px; font-weight: 800; color: #18202B; text-align: center; margin: 6px 0 10px; }}
-.eq-ans {{
-  margin: 0 auto; width: 96px; height: 66px; border-radius: 12px;
-  border: 2px dashed rgba(74,107,138,0.38); background: rgba(231,238,245,0.45);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 34px; font-weight: 800; color: #3B5874;
-}}
-.bar-row {{ display: flex; flex-direction: column; gap: 9px; }}
-.bar-item {{ display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #334155; }}
-.bar-rank {{ width: 22px; font-family: "DejaVu Sans Mono", "Consolas", monospace; color: #4A6B8A; }}
-.bar-track {{ flex: 1; height: 10px; border-radius: 99px; background: #E7ECF2; overflow: hidden; }}
-.bar-fill {{ height: 100%; border-radius: 99px; background: linear-gradient(90deg, #4A6B8A, #5F85AA); }}
-.bar-fill--1 {{ background: linear-gradient(90deg, #1E7E4E, #2FA368); }}
-.footer-strip {{
-  position: absolute; left: 64px; bottom: 26px;
-  font-family: "DejaVu Sans Mono", "Liberation Mono", "Consolas", monospace;
-  font-size: 13px; color: #616E82;
-}}
+.cta-arrow {{ color: #FFFFFF; font-size: 38px; font-weight: 800; line-height: 1; }}
 </style></head>
 <body>
-  <div class="frame">
-    <div class="left">
-      <div class="eyebrow">{BRAIN_SVG}<span class="eyebrow-text">brainage.grahamrust.me</span></div>
-      <h1>Brain Age <span class="accent">Online</span></h1>
-      <p class="sub">Play Brain Age in your browser with 2&ndash;16 player Calculation Battle. Bring your own USA Rev 1 ROM.</p>
-      <div class="chips">
-        <span class="chip chip--accent"><span class="dot"></span>2&ndash;16 Player Online</span>
-        <span class="chip"><span class="dot"></span>Single-Player + Offline PWA</span>
-        <span class="chip"><span class="dot"></span>100% Local ROM Processing</span>
-      </div>
+  <div class="card">
+    <div class="top-band"></div>
+    {BRAIN_SVG}
+    <div class="stack">
+      <div class="title">Play Brain Age</div>
+      <div class="support">Singleplayer + Multiplayer up to 16 players</div>
+      <div class="sub">Bring your own ROM</div>
+      <div class="cta-pill mono">brainage.grahamrust.me <span class="cta-arrow">&rarr;</span></div>
     </div>
-    <div class="visual">
-      <div class="book-card">
-        <div class="page">
-          <div class="pg-tag">CALC BATTLE</div>
-          <div class="bar-row">
-            <div class="bar-item"><span class="bar-rank">#1</span><div class="bar-track"><div class="bar-fill bar-fill--1" style="width:94%;"></div></div></div>
-            <div class="bar-item"><span class="bar-rank">#2</span><div class="bar-track"><div class="bar-fill" style="width:81%;"></div></div></div>
-            <div class="bar-item"><span class="bar-rank">#3</span><div class="bar-track"><div class="bar-fill" style="width:68%;"></div></div></div>
-            <div class="bar-item"><span class="bar-rank">#4</span><div class="bar-track"><div class="bar-fill" style="width:52%;"></div></div></div>
-          </div>
-          <div class="pg-tag" style="color:#4A6B8A;">2&ndash;16 PLAYERS</div>
-        </div>
-        <div class="spine"></div>
-        <div class="page page--ruled">
-          <div class="pg-tag">WRITE ANSWER</div>
-          <div>
-            <div class="eq">8 + 7 = ?</div>
-            <div class="eq-ans">15</div>
-          </div>
-          <div class="pg-tag" style="text-align:center;color:#1E7E4E;">BYOR &middot; LOCAL</div>
-        </div>
-      </div>
-    </div>
-    <div class="footer-strip">Clean-Room WebAssembly Port &middot; Desktop, Tablet &amp; Mobile Stylus</div>
   </div>
 </body></html>"""
 
