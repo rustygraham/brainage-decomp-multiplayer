@@ -10,7 +10,7 @@
  *   refresh on HTTPS hosts.
  */
 
-const CACHE_NAME = "brainage-pwa-v6";
+const CACHE_NAME = "brainage-pwa-v7";
 
 const SHELL_PATHS = [
   "./",

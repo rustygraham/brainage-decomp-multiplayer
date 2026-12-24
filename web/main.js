@@ -358,8 +358,9 @@ const el = {
   romRememberNote: $("#rom-remember-note"),
   setRomRemember: $("#set-rom-remember"),
   setRomRememberNote: $("#set-rom-remember-note"),
+  fullscreenBtnWrap: $("#fullscreen-btn-wrap"),
+  btnFullscreen: $("#btn-fullscreen"),
   fullscreenHint: $("#fullscreen-hint"),
-  fullscreenHintBtn: $("#fullscreen-hint-btn"),
   fullscreenHintTip: $("#fullscreen-hint-tip"),
   fullscreenHintDismiss: $("#fullscreen-hint-dismiss"),
   setFullscreenRow: $("#set-fullscreen-row"),
@@ -641,6 +642,10 @@ async function toggleFullscreen() {
   }
 }
 
+let fullscreenHoldCtrl = null;
+let fullscreenBtnWasShown = false;
+let fullscreenAutoHintTimer = 0;
+
 function renderFullscreenUi() {
   const standalone = isStandalonePwa();
   const fsActive = isFullscreenActive();
@@ -653,22 +658,42 @@ function renderFullscreenUi() {
     el.setFullscreenBtn.querySelector("use")?.setAttribute("href", fsActive ? "#i-fullscreen-exit" : "#i-fullscreen");
   }
 
-  if (el.fullscreenHint && el.fullscreenHintBtn && el.fullscreenHintTip) {
-    if (standalone || fsActive || store.get().fullscreenHintDismissed) {
+  const canShowQuickbarFs = !standalone && !fsActive && canFs;
+  if (el.fullscreenBtnWrap) {
+    el.fullscreenBtnWrap.hidden = !canShowQuickbarFs;
+  }
+
+  const activelyVisible =
+    canShowQuickbarFs &&
+    Boolean(state.rom) &&
+    !state.gateOpen &&
+    state.view === "player" &&
+    mode() === "compact" &&
+    matchMedia("(orientation: landscape)").matches;
+
+  if (activelyVisible && !fullscreenBtnWasShown) {
+    fullscreenBtnWasShown = true;
+    clearTimeout(fullscreenAutoHintTimer);
+    fullscreenAutoHintTimer = setTimeout(() => {
+      if (fullscreenHoldCtrl && !isFullscreenActive() && !isStandalonePwa()) {
+        fullscreenHoldCtrl.showHint(3200);
+      }
+    }, 240);
+  } else if (!activelyVisible) {
+    fullscreenBtnWasShown = false;
+    clearTimeout(fullscreenAutoHintTimer);
+    if (el.fullscreenBtnWrap) el.fullscreenBtnWrap.classList.remove("show-hint");
+  }
+
+  // Fallback text-only pill ONLY on browsers without Fullscreen API (iOS Safari / iOS WebKit)
+  if (el.fullscreenHint && el.fullscreenHintTip) {
+    if (standalone || fsActive || canFs || store.get().fullscreenHintDismissed) {
       el.fullscreenHint.hidden = true;
-    } else if (canFs) {
-      el.fullscreenHint.hidden = false;
-      el.fullscreenHintBtn.hidden = false;
-      el.fullscreenHintTip.hidden = true;
     } else if (bp.isSafari) {
       el.fullscreenHint.hidden = false;
-      el.fullscreenHintBtn.hidden = true;
-      el.fullscreenHintTip.hidden = false;
       el.fullscreenHintTip.textContent = "Tap aA → Hide Toolbar, or Share → Add to Home Screen";
     } else if (bp.isIos) {
       el.fullscreenHint.hidden = false;
-      el.fullscreenHintBtn.hidden = true;
-      el.fullscreenHintTip.hidden = false;
       el.fullscreenHintTip.textContent = "Share → Add to Home Screen for full screen";
     } else {
       el.fullscreenHint.hidden = true;
@@ -1053,6 +1078,7 @@ function layoutCompact() {
   const s = fitScale(Math.max(box.w - 2, 120), Math.max(box.h - 2, 90), trimY);
   applyMetrics(metrics(s, trimY), box);
   syncScaleReadouts();
+  renderFullscreenUi();
 }
 
 function layoutFloat() {
@@ -1500,12 +1526,12 @@ function attachQuickbarHold(button, onActivate, options = {}) {
     keyDown: false,
   };
 
-  function showHint() {
+  function showHint(ms = 1600) {
     if (!wrap) return;
     hideAllQuickbarHints();
     wrap.classList.add("show-hint");
     clearTimeout(hold.hintTimer);
-    hold.hintTimer = setTimeout(() => wrap.classList.remove("show-hint"), 1600);
+    hold.hintTimer = setTimeout(() => wrap.classList.remove("show-hint"), ms);
   }
 
   function endHold() {
@@ -1637,7 +1663,7 @@ function attachQuickbarHold(button, onActivate, options = {}) {
     }
   });
 
-  return { cancel: endHold };
+  return { cancel: endHold, showHint };
 }
 
 function flipHandedness() {
@@ -1650,6 +1676,7 @@ attachQuickbarHold(el.btnHand, flipHandedness, { flashClass: "is-flipped" });
 attachQuickbarHold(el.btnSound, () => setSound(!state.sound), { onPressStart: () => ensureAudioStarted() });
 attachQuickbarHold(el.btnFeedback, () => openFeedback());
 attachQuickbarHold(el.btnSettings, () => openSettings());
+fullscreenHoldCtrl = attachQuickbarHold(el.btnFullscreen, () => toggleFullscreen());
 
 /* ======================================================================
    Web Audio (AudioWorklet PLL Sync) & Opt-In Microphone (11,025 Hz)
@@ -2576,6 +2603,7 @@ async function mountAndBootRom(romBytes, romMeta, { showToast = false } = {}) {
   renderScreens();
   render();
   renderBackupControls();
+  renderFullscreenUi();
   startLoop();
   if (showToast) {
     toast(state.rememberRom ? "ROM verified · saved locally" : "ROM verified · loaded locally", "check");
@@ -2669,7 +2697,6 @@ async function handleRomFile(file) {
 el.romInput.addEventListener("change", () => handleRomFile(el.romInput.files?.[0]));
 el.romRememberCheck?.addEventListener("change", () => setRememberRom(el.romRememberCheck.checked));
 el.setRomRemember?.addEventListener("change", () => setRememberRom(el.setRomRemember.checked));
-el.fullscreenHintBtn?.addEventListener("click", () => toggleFullscreen());
 el.setFullscreenBtn?.addEventListener("click", () => toggleFullscreen());
 el.fullscreenHintDismiss?.addEventListener("click", () => {
   el.fullscreenHint.classList.add("is-dismissed");

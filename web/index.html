@@ -152,11 +152,7 @@
       </p>
 
       <div id="fullscreen-hint" class="fullscreen-hint" hidden>
-        <button id="fullscreen-hint-btn" class="fullscreen-hint__btn" type="button" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#i-fullscreen"/></svg>
-          <span>Full screen</span>
-        </button>
-        <span id="fullscreen-hint-tip" class="fullscreen-hint__tip" hidden></span>
+        <span id="fullscreen-hint-tip" class="fullscreen-hint__tip"></span>
         <button id="fullscreen-hint-dismiss" class="icon-btn icon-btn--xs" type="button" aria-label="Dismiss full screen tip"><svg class="icon"><use href="#i-close"/></svg></button>
       </div>
     </div>
@@ -221,6 +217,19 @@
           <svg class="icon"><use href="#i-settings"/></svg>
         </button>
         <span id="settings-hint" class="hold-hint" role="tooltip">Hold to open settings</span>
+      </div>
+      <div id="fullscreen-btn-wrap" class="qb-hold-wrap qb-hold-wrap--fullscreen" hidden>
+        <button id="btn-fullscreen" class="icon-btn icon-btn--hold" type="button"
+                aria-label="Full screen. Hold to enter full screen."
+                aria-describedby="fullscreen-btn-hint"
+                title="Hold to enter full screen">
+          <svg class="hold-ring" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="hold-ring-track" cx="22" cy="22" r="20"/>
+            <circle class="hold-ring-progress" cx="22" cy="22" r="20"/>
+          </svg>
+          <svg class="icon"><use href="#i-fullscreen"/></svg>
+        </button>
+        <span id="fullscreen-btn-hint" class="hold-hint" role="tooltip">Hold to enter full screen</span>
       </div>
     </nav>
 

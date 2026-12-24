@@ -1853,7 +1853,15 @@ kbd.is-down { transform: translateY(1px); border-bottom-width: 1px; background: 
   margin-bottom: 6px;
 }
 
-/* Landscape full-screen / browser-bar tip pill (opposite the quickbar rail so it never overlaps the book) */
+/* Quickbar fullscreen hold button: ONLY visible in compact landscape when not hidden (non-PWA, not yet fullscreen) */
+.qb-hold-wrap--fullscreen { display: none; }
+@media (orientation: landscape) {
+  [data-mode="compact"][data-gate="closed"][data-view="player"] .qb-hold-wrap--fullscreen:not([hidden]) {
+    display: inline-flex;
+  }
+}
+
+/* iOS landscape browser-bar tip pill (only on browsers without Fullscreen API) */
 .fullscreen-hint {
   position: absolute;
   z-index: var(--z-chrome);
