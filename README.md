@@ -2,7 +2,7 @@
 
 Clean-room, Bring-Your-Own-ROM (BYOR) WebAssembly port of *Brain Age: Train Your Brain in Minutes a Day!* (Nintendo DS, USA Rev 1, Game Code `ANDE`) with **2–16 Player Online Multiplayer** powered by Cloudflare Workers & Durable Objects, built on top of [`brainage-decomp`](https://github.com/rustygraham/brainage-decomp).
 
-> **Play in Your Browser:** Once GitHub Pages is enabled, this build is hosted at [`https://rustygraham.github.io/brainage-decomp-multiplayer/`](https://rustygraham.github.io/brainage-decomp-multiplayer/). Bring your own legally dumped retail USA Rev 1 `.nds` file — it stays 100% local in your browser. Includes the complete single-player experience (offline-capable PWA) plus 2–16 player online Calculation Battle.
+> **Play in Your Browser:** Play the live hosted build at [`https://brainage.grahamrust.me/`](https://brainage.grahamrust.me/). Bring your own legally dumped retail USA Rev 1 `.nds` file — it stays 100% local in your browser. Includes the complete single-player experience (offline-capable PWA) plus 2–16 player online Calculation Battle.
 
 ## Related Repositories
 
