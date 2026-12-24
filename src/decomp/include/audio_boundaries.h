@@ -1,0 +1,10 @@
+typedef unsigned int AudioWord;
+typedef unsigned short AudioHalf;
+typedef unsigned char AudioByte;
+typedef struct AudioPair {AudioWord first,second;} AudioPair;
+typedef struct AudioArchive {AudioByte opaque[0x30];AudioWord mode;AudioByte file[0x44];AudioPair pair;AudioWord field80,field84,field88;} AudioArchive;
+extern void *g_AppHeapHandle;
+extern AudioArchive *data_020e17b0;
+extern void *NNS_FndAllocFromExpHeapEx(void *,AudioWord,int),*NNS_FndCreateFrmHeapEx(void *,AudioWord,AudioHalf);
+extern void NNS_FndDestroyFrmHeap(void *),FS_InitFile(void *);
+extern int NNSi_SndHeapInit(void *,void *),FS_ConvertPathToFileID(AudioPair *,const char *),FS_OpenFileFast(void *,AudioPair),NNS_SndArcSetup(AudioArchive *,AudioWord,int);

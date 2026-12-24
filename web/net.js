@@ -1,0 +1,1237 @@
+/**
+ * Brain Age Multiplayer — Browser WebSocket Client & Native DS Lobby Plumbing.
+ *
+ * Bridges the Cloudflare Workers + Durable Objects backend (`server/`) to the
+ * WASM runtime's `web_net_*` and `web_lobby_*` exports with zero external
+ * dependencies and zero browser side-drawer UI.
+ */
+
+const SERVER_URL_STORAGE_KEY = "brainage.mp.serverUrl";
+const PLAYER_NAME_STORAGE_KEY = "brainage_mp_name";
+
+// Production Worker endpoint placeholder (overridable via ?server=... or setServerUrl)
+export const PROTOCOL_VERSION = 1;
+export const DEFAULT_CLIENT_TAG = "byor";
+export const DEFAULT_PROD_SERVER_URL = "https://brainage-multiplayer-server.workers.dev";
+export const DEFAULT_LOCAL_SERVER_URL = "http://127.0.0.1:8787";
+
+const PING_INTERVAL_MS = 3000;
+const QUEUE_POLL_INTERVAL_MS = 5000;
+const STATUS_RACING = 0;
+const STATUS_LEFT = 3;
+const SCORE_LEFT = 0xffff;
+const SCENE_TITLE = 3;
+const SCENE_WIRELESS_MENU = 8;
+
+// Match web_lobby.h constants
+const LOBBY_NET_IDLE = 0;
+const LOBBY_NET_CONNECTING = 1;
+const LOBBY_NET_WAITING = 2;
+const LOBBY_NET_COUNTDOWN = 3;
+const LOBBY_NET_RACING = 4;
+const LOBBY_NET_RESULTS = 5;
+const LOBBY_NET_ERROR = 6;
+
+const LOBBY_ACT_JOIN_PUBLIC = 1;
+const LOBBY_ACT_CREATE_PRIV = 2;
+const LOBBY_ACT_JOIN_PRIV = 3;
+const LOBBY_ACT_SET_READY = 4;
+const LOBBY_ACT_HOST_START = 5;
+const LOBBY_ACT_COPY_LINK = 6;
+const LOBBY_ACT_SET_NAME = 7;
+const LOBBY_ACT_PLAY_AGAIN = 8;
+const LOBBY_ACT_LEAVE = 9;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function isLocalHostname(hostname) {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    hostname.endsWith(".local")
+  );
+}
+
+function normalizeHttpUrl(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeClientTag(value) {
+  const cleaned = String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 24);
+  return cleaned.length > 0 ? cleaned : DEFAULT_CLIENT_TAG;
+}
+
+// Optional CI-injected config (written by build_wasm.py --mp-server-url / --client-tag into gitignored web/wasm/mp-config.js)
+const MP_CONFIG = await import("./wasm/mp-config.js").catch(() => null);
+const CONFIGURED_PROD_SERVER_URL = normalizeHttpUrl(MP_CONFIG?.MP_SERVER_URL ?? MP_CONFIG?.serverUrl);
+const CONFIGURED_CLIENT_TAG = sanitizeClientTag(MP_CONFIG?.clientTag ?? MP_CONFIG?.MP_CLIENT_TAG);
+
+function resolveInitialClientTag() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get("client");
+    if (fromQuery && fromQuery.trim()) {
+      return sanitizeClientTag(fromQuery);
+    }
+  } catch {
+    /* ignore */
+  }
+  return CONFIGURED_CLIENT_TAG || DEFAULT_CLIENT_TAG;
+}
+
+function resolveInitialServerUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = normalizeHttpUrl(params.get("server"));
+    if (fromQuery) return fromQuery;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const fromStore = normalizeHttpUrl(localStorage.getItem(SERVER_URL_STORAGE_KEY));
+    if (fromStore) return fromStore;
+  } catch {
+    /* private mode */
+  }
+  try {
+    if (isLocalHostname(window.location.hostname) || window.location.protocol === "file:") {
+      return DEFAULT_LOCAL_SERVER_URL;
+    }
+  } catch {
+    /* ignore */
+  }
+  return CONFIGURED_PROD_SERVER_URL || DEFAULT_PROD_SERVER_URL;
+}
+
+function parsePendingInviteCode() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get("room") || "").trim().toUpperCase();
+    if (/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/.test(raw)) {
+      return raw;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function loadSavedPlayerName() {
+  try {
+    const raw = localStorage.getItem(PLAYER_NAME_STORAGE_KEY);
+    if (raw && typeof raw === "string") {
+      return sanitizeClientName(raw);
+    }
+  } catch {
+    /* private mode */
+  }
+  return "Player";
+}
+
+function savePlayerName(name) {
+  try {
+    localStorage.setItem(PLAYER_NAME_STORAGE_KEY, name);
+  } catch {
+    /* private mode */
+  }
+}
+
+function toWsUrl(httpBase, wsPath, queryObj) {
+  const u = new URL(httpBase);
+  const proto = u.protocol === "https:" ? "wss:" : "ws:";
+  const basePath = u.pathname.replace(/\/+$/, "");
+  const cleanPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(queryObj || {})) {
+    if (v !== undefined && v !== null && String(v) !== "") {
+      qs.set(k, String(v));
+    }
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return `${proto}//${u.host}${basePath}${cleanPath}${suffix}`;
+}
+
+function rttToLinkLevel(rttMs) {
+  if (!Number.isFinite(rttMs) || rttMs < 0) return 3;
+  if (rttMs < 60) return 3;
+  if (rttMs < 150) return 2;
+  if (rttMs < 300) return 1;
+  return 0;
+}
+
+function sanitizeClientName(name) {
+  if (typeof name !== "string") return "Player";
+  const cleaned = name
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 10);
+  return cleaned || "Player";
+}
+
+function clampFavColor(c) {
+  const n = Number(c);
+  if (!Number.isFinite(n)) return 2;
+  return Math.max(0, Math.min(15, Math.floor(n)));
+}
+
+function withWasmCString(mod, str, fn) {
+  const bytes = encoder.encode(String(str || ""));
+  const ptr = mod._web_alloc(bytes.length + 1);
+  if (!ptr) return;
+  try {
+    mod.HEAPU8.set(bytes, ptr);
+    mod.HEAPU8[ptr + bytes.length] = 0;
+    return fn(ptr);
+  } finally {
+    mod._web_free(ptr);
+  }
+}
+
+function readWasmCString(mod, ptr) {
+  if (!mod || !ptr) return "";
+  const heap = mod.HEAPU8;
+  let end = ptr;
+  while (end < heap.length && heap[end] !== 0) end++;
+  return decoder.decode(heap.subarray(ptr, end));
+}
+
+function copyTextToClipboard(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    return navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+  }
+  return Promise.resolve(fallbackCopyText(text));
+}
+
+function fallbackCopyText(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.pointerEvents = "none";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+  } catch {
+    /* headless / clipboard blocked */
+  }
+}
+
+export function createBrainAgeNet() {
+  let serverUrl = resolveInitialServerUrl();
+  const clientTag = resolveInitialClientTag();
+  let wasmMod = null;
+  let getIsLeftHanded = () => false;
+
+  let ws = null;
+  let pingTimer = null;
+  let launchTimer = null;
+  let queuePollTimer = null;
+  let queuePollSeq = 0;
+  let lastSceneId = -1;
+  let intentionalClose = false;
+
+  let inWasmMatch = false;
+  let lastLocalSeq = 0;
+  let lastProgressSent = -1;
+  let finishSent = false;
+  let lastDnfGraceSec = -1;
+  let lastLobbyCountdownSec = -1;
+  let inviteAutoEntered = false;
+  let lastCopiedUrl = null;
+  let myProfile = { name: loadSavedPlayerName(), favColor: 2 };
+
+  const listeners = new Set();
+
+  const state = {
+    serverUrl,
+    clientTag,
+    protocolVersion: PROTOCOL_VERSION,
+    pendingInviteCode: parsePendingInviteCode(),
+    status: "idle", // "idle" | "connecting" | "connected" | "disconnected" | "error"
+    error: null,
+    roomCode: null,
+    isPrivate: false,
+    mode: "calc30",
+    questionCount: 30,
+    phase: "idle", // "idle" | "waiting" | "countdown" | "racing" | "results"
+    myAid: -1,
+    hostAid: -1,
+    activeMask: 0,
+    matchSeed: 0,
+    countdownEndsAt: null,
+    serverStartMs: null,
+    dnfEndsAt: null,
+    rttMs: null,
+    clockOffsetMs: 0,
+    linkLevel: 3,
+    roster: [],
+    standings: [],
+    lastFinishRejected: null,
+    queueCounts: { online: null, calc30: 0, calc50: 0, calc100: 0 },
+  };
+
+  function getState() {
+    return {
+      ...state,
+      playerName: myProfile.name,
+      lastCopiedUrl,
+      isHost: state.myAid >= 0 && state.myAid === state.hostAid,
+      roster: state.roster.map((p) => ({ ...p })),
+      standings: state.standings.map((s) => ({ ...s })),
+    };
+  }
+
+  function computeLobbyNetPhase() {
+    if (state.status === "connecting") return LOBBY_NET_CONNECTING;
+    if (state.status === "error" || (state.status === "disconnected" && state.error)) {
+      return LOBBY_NET_ERROR;
+    }
+    if (state.phase === "waiting") return LOBBY_NET_WAITING;
+    if (state.phase === "countdown") return LOBBY_NET_COUNTDOWN;
+    if (state.phase === "racing") return LOBBY_NET_RACING;
+    if (state.phase === "results") return LOBBY_NET_RESULTS;
+    return LOBBY_NET_IDLE;
+  }
+
+  function computeCountdownSec() {
+    if (state.phase !== "countdown" || typeof state.countdownEndsAt !== "number") return -1;
+    const serverNowEst = Date.now() + state.clockOffsetMs;
+    return Math.max(0, Math.ceil((state.countdownEndsAt - serverNowEst) / 1000));
+  }
+
+  function syncLobbyToWasm() {
+    if (!wasmMod || typeof wasmMod._web_lobby_sync_state !== "function") return;
+    const netPhase = computeLobbyNetPhase();
+    const isHost = state.myAid >= 0 && state.myAid === state.hostAid;
+    const countdownSec = computeCountdownSec();
+    const rttMs = typeof state.rttMs === "number" ? Math.round(state.rttMs) : -1;
+    lastLobbyCountdownSec = countdownSec;
+
+    if (netPhase === LOBBY_NET_WAITING || netPhase === LOBBY_NET_COUNTDOWN) {
+      if (typeof wasmMod._web_net_clear_roster === "function") {
+        wasmMod._web_net_clear_roster();
+      }
+      pushRosterToWasm(state.roster, { pushPeerPackets: false });
+    }
+
+    withWasmCString(wasmMod, state.roomCode || "", (codePtr) => {
+      withWasmCString(wasmMod, state.error || "", (msgPtr) => {
+        wasmMod._web_lobby_sync_state(
+          netPhase,
+          codePtr,
+          state.isPrivate ? 1 : 0,
+          isHost ? 1 : 0,
+          state.myAid,
+          state.roster.length,
+          countdownSec,
+          rttMs,
+          msgPtr
+        );
+      });
+    });
+  }
+
+  function emit() {
+    syncLobbyToWasm();
+    const snap = getState();
+    for (const fn of listeners) {
+      try {
+        fn(snap);
+      } catch (err) {
+        console.error("[BrainAgeNet] listener error:", err);
+      }
+    }
+  }
+
+  function clearTimers() {
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (launchTimer !== null) {
+      clearTimeout(launchTimer);
+      launchTimer = null;
+    }
+  }
+
+  function updateClockOffset(serverNow, rttMs = 0) {
+    if (typeof serverNow !== "number" || !Number.isFinite(serverNow)) return;
+    const estOffset = serverNow - (Date.now() - rttMs / 2);
+    if (state.rttMs === null) {
+      state.clockOffsetMs = estOffset;
+    } else {
+      state.clockOffsetMs = state.clockOffsetMs * 0.7 + estOffset * 0.3;
+    }
+  }
+
+  function syncDnfGraceToWasm() {
+    if (!wasmMod || !inWasmMatch) return;
+    let sec = -1;
+    if (state.phase === "racing" && typeof state.dnfEndsAt === "number") {
+      const serverNowEst = Date.now() + state.clockOffsetMs;
+      sec = Math.max(0, Math.ceil((state.dnfEndsAt - serverNowEst) / 1000));
+    }
+    if (sec !== lastDnfGraceSec) {
+      lastDnfGraceSec = sec;
+      wasmMod._web_net_set_dnf_grace(sec);
+    }
+  }
+
+  function pushRosterToWasm(roster, { pushPeerPackets = false } = {}) {
+    if (!wasmMod || !Array.isArray(roster)) return;
+    const mask = state.activeMask || 0;
+    for (const p of roster) {
+      if (typeof p.aid !== "number" || p.aid < 0 || p.aid >= 16) continue;
+      withWasmCString(wasmMod, p.name || `Player ${p.aid + 1}`, (ptr) => {
+        wasmMod._web_net_set_roster_entry(
+          p.aid,
+          ptr,
+          clampFavColor(p.favColor),
+          1,
+          p.ready ? 1 : 0,
+          Number(p.solved) || 0,
+          Number(p.finishFrames) || 0,
+          Number(p.status) || 0
+        );
+      });
+
+      if (pushPeerPackets && p.aid !== state.myAid) {
+        if (p.status === STATUS_RACING) {
+          wasmMod._web_net_set_peer_packet(p.aid, 3, mask, (Number(p.solved) || 0) >>> 0);
+        } else {
+          const ff = (Number(p.finishFrames) || SCORE_LEFT) >>> 0;
+          wasmMod._web_net_set_peer_packet(p.aid, 4, mask, ff);
+        }
+      }
+    }
+  }
+
+  function launchMatchInWasm() {
+    launchTimer = null;
+    if (!wasmMod || state.phase !== "racing") return;
+
+    const me = state.roster.find((p) => p.aid === state.myAid);
+    const ownerName = me ? me.name : myProfile.name;
+    const ownerColor = me ? me.favColor : myProfile.favColor;
+
+    withWasmCString(wasmMod, ownerName, (ptr) => {
+      wasmMod._web_net_set_owner_info(ptr, clampFavColor(ownerColor));
+    });
+
+    const isLeft = Boolean(getIsLeftHanded && getIsLeftHanded());
+    wasmMod._web_net_enter_vs_match(
+      state.myAid,
+      state.activeMask,
+      state.matchSeed >>> 0,
+      state.questionCount,
+      isLeft ? 1 : 0
+    );
+
+    inWasmMatch = true;
+    lastLocalSeq = wasmMod._web_net_get_local_packet_seq() >>> 0;
+    lastProgressSent = -1;
+    finishSent = false;
+    lastDnfGraceSec = -1;
+
+    wasmMod._web_net_set_link_level(state.linkLevel);
+    pushRosterToWasm(state.roster, { pushPeerPackets: false });
+    for (const p of state.roster) {
+      if (p.aid !== state.myAid && p.status !== STATUS_RACING) {
+        const ff = (Number(p.finishFrames) || SCORE_LEFT) >>> 0;
+        wasmMod._web_net_set_peer_packet(p.aid, 4, state.activeMask, ff);
+      }
+    }
+    syncDnfGraceToWasm();
+  }
+
+  function sendJson(obj) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(obj));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function handleServerMessage(msg) {
+    if (!msg || typeof msg.type !== "string") return;
+
+    switch (msg.type) {
+      case "pong": {
+        const sentAt = Number(msg.t) || 0;
+        const rtt = sentAt > 0 ? Math.max(0, Date.now() - sentAt) : 0;
+        state.rttMs = rtt;
+        updateClockOffset(msg.serverNow, rtt);
+        state.linkLevel = rttToLinkLevel(rtt);
+        if (wasmMod) {
+          wasmMod._web_net_set_link_level(state.linkLevel);
+        }
+        emit();
+        break;
+      }
+
+      case "room_state": {
+        if (typeof msg.serverNow === "number") updateClockOffset(msg.serverNow, state.rttMs || 0);
+        state.roomCode = msg.roomCode || state.roomCode;
+        state.isPrivate = Boolean(msg.isPrivate);
+        state.mode = msg.mode || state.mode;
+        state.questionCount = Number(msg.questionCount) || state.questionCount;
+        if (wasmMod && typeof wasmMod._web_net_set_vs_question_count === "function") {
+          wasmMod._web_net_set_vs_question_count(state.questionCount);
+        }
+        state.phase = msg.phase || "waiting";
+        state.myAid = typeof msg.myAid === "number" ? msg.myAid : state.myAid;
+        state.hostAid = typeof msg.hostAid === "number" ? msg.hostAid : state.hostAid;
+        state.activeMask = Number(msg.activeMask) || 0;
+        state.countdownEndsAt = msg.countdownEndsAt ?? null;
+        state.dnfEndsAt = msg.dnfEndsAt ?? null;
+        state.roster = Array.isArray(msg.roster) ? msg.roster : [];
+        if (state.phase === "waiting") {
+          state.standings = [];
+          state.lastFinishRejected = null;
+          inWasmMatch = false;
+        }
+        emit();
+        break;
+      }
+
+      case "match_start": {
+        if (typeof msg.serverNow === "number") updateClockOffset(msg.serverNow, state.rttMs || 0);
+        state.roomCode = msg.roomCode || state.roomCode;
+        state.mode = msg.mode || state.mode;
+        state.myAid = typeof msg.myAid === "number" ? msg.myAid : state.myAid;
+        state.activeMask = Number(msg.activeMask) || 0;
+        state.matchSeed = (Number(msg.matchSeed) || 1) >>> 0;
+        state.questionCount = Number(msg.questionCount) || 30;
+        state.serverStartMs = typeof msg.serverStartMs === "number" ? msg.serverStartMs : Date.now();
+        state.countdownEndsAt = null;
+        state.dnfEndsAt = null;
+        state.standings = [];
+        state.lastFinishRejected = null;
+        state.phase = "racing";
+        state.roster = Array.isArray(msg.roster) ? msg.roster : [];
+
+        if (launchTimer !== null) {
+          clearTimeout(launchTimer);
+          launchTimer = null;
+        }
+        const localNowServerEst = Date.now() + state.clockOffsetMs;
+        const delayMs = Math.max(0, Math.min(3000, Math.round(state.serverStartMs - localNowServerEst)));
+        if (delayMs <= 16) {
+          launchMatchInWasm();
+        } else {
+          launchTimer = setTimeout(launchMatchInWasm, delayMs);
+        }
+        emit();
+        break;
+      }
+
+      case "race_snapshot": {
+        if (typeof msg.serverNow === "number") updateClockOffset(msg.serverNow, state.rttMs || 0);
+        if (typeof msg.activeMask === "number") state.activeMask = msg.activeMask;
+        state.dnfEndsAt = msg.dnfEndsAt ?? null;
+        if (Array.isArray(msg.roster)) {
+          state.roster = msg.roster;
+          if (inWasmMatch) {
+            pushRosterToWasm(state.roster, { pushPeerPackets: true });
+          }
+        }
+        syncDnfGraceToWasm();
+        emit();
+        break;
+      }
+
+      case "match_over": {
+        if (typeof msg.serverNow === "number") updateClockOffset(msg.serverNow, state.rttMs || 0);
+        state.phase = "results";
+        state.dnfEndsAt = null;
+        if (Array.isArray(msg.roster)) {
+          state.roster = msg.roster;
+        }
+        state.standings = Array.isArray(msg.standings) ? msg.standings : [];
+        if (inWasmMatch) {
+          pushRosterToWasm(state.roster, { pushPeerPackets: true });
+          if (wasmMod) {
+            wasmMod._web_net_set_dnf_grace(-1);
+            lastDnfGraceSec = -1;
+          }
+        }
+        emit();
+        break;
+      }
+
+      case "finish_rejected": {
+        state.lastFinishRejected = {
+          reason: msg.reason || "REJECTED",
+          aid: msg.aid,
+        };
+        emit();
+        break;
+      }
+
+      case "error": {
+        state.error = msg.message || msg.code || "Multiplayer error";
+        emit();
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  function closeSocketOnly() {
+    clearTimers();
+    if (ws) {
+      intentionalClose = true;
+      try {
+        ws.close(1000, "client leave");
+      } catch {
+        /* ignore */
+      }
+      ws = null;
+    }
+  }
+
+  function openRoomSocket(wsPath, { name, favColor, mode } = {}) {
+    closeSocketOnly();
+    myProfile = {
+      name: sanitizeClientName(name ?? myProfile.name),
+      favColor: clampFavColor(favColor ?? myProfile.favColor),
+    };
+    state.status = "connecting";
+    state.error = null;
+    state.standings = [];
+    state.lastFinishRejected = null;
+    emit();
+
+    const url = toWsUrl(serverUrl, wsPath, {
+      name: myProfile.name,
+      color: myProfile.favColor,
+      mode: mode || state.mode,
+      client: clientTag,
+      v: PROTOCOL_VERSION,
+    });
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      intentionalClose = false;
+      const sock = new WebSocket(url);
+      ws = sock;
+
+      sock.addEventListener("open", () => {
+        if (ws !== sock) return;
+        state.status = "connected";
+        state.error = null;
+        sendJson({
+          type: "join",
+          name: myProfile.name,
+          favColor: myProfile.favColor,
+          clientTag,
+          protocolVersion: PROTOCOL_VERSION,
+        });
+        sendJson({ type: "ping", t: Date.now() });
+        pingTimer = setInterval(() => {
+          sendJson({ type: "ping", t: Date.now() });
+        }, PING_INTERVAL_MS);
+        emit();
+        if (!settled) {
+          settled = true;
+          resolve(getState());
+        }
+      });
+
+      sock.addEventListener("message", (ev) => {
+        if (ws !== sock) return;
+        let msg;
+        try {
+          msg = JSON.parse(String(ev.data));
+        } catch {
+          return;
+        }
+        handleServerMessage(msg);
+      });
+
+      sock.addEventListener("error", () => {
+        if (ws !== sock) return;
+        state.error = "Server offline -- check your connection.";
+        if (!settled) {
+          settled = true;
+          state.status = "error";
+          emit();
+          reject(new Error(state.error));
+        }
+      });
+
+      sock.addEventListener("close", (ev) => {
+        if (ws !== sock) return;
+        clearTimers();
+        ws = null;
+        const wasIntentional = intentionalClose;
+        intentionalClose = false;
+
+        if (!wasIntentional) {
+          state.status = "disconnected";
+          state.error =
+            ev.code === 4003
+              ? "Client update required. Please refresh."
+              : ev.reason ||
+                (ev.code === 4001
+                  ? "Room is full."
+                  : ev.code === 4002
+                  ? "Match already starting."
+                  : "Server offline -- check your connection.");
+          if (wasmMod && inWasmMatch && state.phase === "racing") {
+            for (const p of state.roster) {
+              if (p.aid !== state.myAid && p.status === STATUS_RACING) {
+                p.status = STATUS_LEFT;
+                p.finishFrames = SCORE_LEFT;
+              }
+            }
+            pushRosterToWasm(state.roster, { pushPeerPackets: true });
+            wasmMod._web_net_set_link_level(0);
+          }
+          if (!settled) {
+            settled = true;
+            reject(new Error(state.error));
+          }
+        }
+        emit();
+      });
+    });
+  }
+
+  async function postApi(route, payload) {
+    let res;
+    try {
+      res = await fetch(`${serverUrl}${route}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-Id": clientTag,
+        },
+        body: JSON.stringify({
+          ...(payload || {}),
+          protocolVersion: PROTOCOL_VERSION,
+          clientTag,
+        }),
+      });
+    } catch {
+      throw new Error("Server offline -- check your connection.");
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* ignore */
+    }
+    if (!res.ok) {
+      if (res.status === 403) {
+        throw new Error(data?.error || "This client is blocked from this server.");
+      }
+      if (res.status === 426) {
+        throw new Error(data?.error || "Client update required. Please refresh.");
+      }
+      throw new Error(data?.error || `Server error (${res.status})`);
+    }
+    return data;
+  }
+
+  function recordConnectFailure(err) {
+    state.status = "error";
+    state.phase = "idle";
+    state.error = err?.message || "Server offline -- check your connection.";
+    emit();
+  }
+
+  async function checkHealth() {
+    const res = await fetch(`${serverUrl}/health`, { method: "GET" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function submitFeedback(payload) {
+    let res;
+    try {
+      res = await fetch(`${serverUrl}/api/feedback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-Id": clientTag,
+        },
+        body: JSON.stringify(payload || {}),
+      });
+    } catch {
+      const err = new Error("Couldn't reach the feedback server right now.");
+      err.network = true;
+      throw err;
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* ignore */
+    }
+    if (!res.ok) {
+      const msg =
+        res.status === 403
+          ? data?.error || "This client is blocked from this server."
+          : res.status === 426
+          ? data?.error || "Client update required. Please refresh."
+          : data?.error || `Server error (${res.status})`;
+      const err = new Error(msg);
+      err.status = res.status;
+      if (res.status >= 500) err.network = true;
+      throw err;
+    }
+    return data || { ok: true };
+  }
+
+  async function joinPublic(mode = "calc30", opts = {}) {
+    state.mode = mode;
+    state.status = "connecting";
+    state.error = null;
+    emit();
+    try {
+      const assigned = await postApi("/api/matchmake", { mode });
+      state.roomCode = assigned.roomCode;
+      state.isPrivate = false;
+      state.questionCount = assigned.questionCount || 30;
+      await openRoomSocket(assigned.wsPath, { ...opts, mode: assigned.mode });
+      return { ...assigned, state: getState() };
+    } catch (err) {
+      recordConnectFailure(err);
+      throw err;
+    }
+  }
+
+  async function createPrivate(mode = "calc30", opts = {}) {
+    state.mode = mode;
+    state.status = "connecting";
+    state.error = null;
+    emit();
+    try {
+      const created = await postApi("/api/rooms", { mode });
+      state.roomCode = created.roomCode;
+      state.isPrivate = true;
+      state.questionCount = created.questionCount || 30;
+      await openRoomSocket(created.wsPath, { ...opts, mode: created.mode });
+      return { ...created, state: getState() };
+    } catch (err) {
+      recordConnectFailure(err);
+      throw err;
+    }
+  }
+
+  async function joinPrivate(roomCode, opts = {}) {
+    const code = String(roomCode || "").trim().toUpperCase();
+    if (!/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/.test(code)) {
+      const err = new Error("Invalid 4-char room code.");
+      recordConnectFailure(err);
+      throw err;
+    }
+    state.roomCode = code;
+    state.isPrivate = true;
+    try {
+      await openRoomSocket(`/ws/room/${code}`, opts);
+      return { roomCode: code, state: getState() };
+    } catch (err) {
+      recordConnectFailure(err);
+      throw err;
+    }
+  }
+
+  function setReady(ready = true) {
+    return sendJson({ type: "ready", ready: Boolean(ready) });
+  }
+
+  function hostStart() {
+    return sendJson({ type: "host_start" });
+  }
+
+  function playAgain() {
+    return sendJson({ type: "play_again" });
+  }
+
+  function leave({ returnToMenu = true } = {}) {
+    closeSocketOnly();
+    const wasInMatch = inWasmMatch;
+    inWasmMatch = false;
+    lastProgressSent = -1;
+    finishSent = false;
+    lastDnfGraceSec = -1;
+
+    if (wasmMod) {
+      const curScene = typeof wasmMod._web_get_current_scene === "function" ? wasmMod._web_get_current_scene() : -1;
+      const inVsScene = curScene === 0x10 || curScene === 0x43 || curScene === 0x2b;
+      if (returnToMenu && (wasInMatch || inVsScene)) {
+        wasmMod._web_net_leave_match();
+      } else {
+        wasmMod._web_net_set_online_mode(0);
+      }
+    }
+
+    state.status = "idle";
+    state.error = null;
+    state.roomCode = null;
+    state.isPrivate = false;
+    state.phase = "idle";
+    state.myAid = -1;
+    state.hostAid = -1;
+    state.activeMask = 0;
+    state.matchSeed = 0;
+    state.countdownEndsAt = null;
+    state.serverStartMs = null;
+    state.dnfEndsAt = null;
+    state.roster = [];
+    state.standings = [];
+    state.lastFinishRejected = null;
+    emit();
+  }
+
+  function setServerUrl(url) {
+    if (url === null || url === "") {
+      try {
+        localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
+      serverUrl = resolveInitialServerUrl();
+    } else {
+      const norm = normalizeHttpUrl(url);
+      if (!norm) throw new Error("Server URL must start with http:// or https://");
+      serverUrl = norm;
+      try {
+        localStorage.setItem(SERVER_URL_STORAGE_KEY, norm);
+      } catch {
+        /* ignore */
+      }
+    }
+    state.serverUrl = serverUrl;
+    if (lastSceneId === SCENE_WIRELESS_MENU) {
+      startQueuePolling();
+    }
+    emit();
+    return serverUrl;
+  }
+
+  function clearPendingInvite() {
+    state.pendingInviteCode = null;
+    inviteAutoEntered = true;
+    emit();
+  }
+
+  function copyInviteLink(code) {
+    const clean = String(code || state.roomCode || "").trim().toUpperCase();
+    if (!clean) return;
+    const shareUrl = new URL(window.location.href);
+    shareUrl.searchParams.set("room", clean);
+    lastCopiedUrl = shareUrl.href;
+    copyTextToClipboard(lastCopiedUrl);
+    if (wasmMod && typeof wasmMod._web_lobby_notify_copied === "function") {
+      wasmMod._web_lobby_notify_copied();
+    }
+  }
+
+  function pollLobbyActions(mod) {
+    if (!mod || typeof mod._web_lobby_poll_action !== "function") return;
+    for (let guard = 0; guard < 8; guard++) {
+      const act = mod._web_lobby_poll_action();
+      if (!act) break;
+      const arg = readWasmCString(mod, mod._web_lobby_get_action_arg());
+      switch (act) {
+        case LOBBY_ACT_JOIN_PUBLIC:
+          joinPublic(arg || "calc30", myProfile).catch(() => {});
+          break;
+        case LOBBY_ACT_CREATE_PRIV:
+          createPrivate(arg || "calc30", myProfile).catch(() => {});
+          break;
+        case LOBBY_ACT_JOIN_PRIV:
+          joinPrivate(arg, myProfile).catch(() => {});
+          break;
+        case LOBBY_ACT_SET_READY:
+          setReady(arg === "1");
+          break;
+        case LOBBY_ACT_HOST_START:
+          hostStart();
+          break;
+        case LOBBY_ACT_COPY_LINK:
+          copyInviteLink(arg);
+          break;
+        case LOBBY_ACT_SET_NAME:
+          myProfile.name = sanitizeClientName(arg);
+          savePlayerName(myProfile.name);
+          break;
+        case LOBBY_ACT_PLAY_AGAIN:
+          playAgain();
+          break;
+        case LOBBY_ACT_LEAVE:
+          leave({ returnToMenu: false });
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  function pushQueueCountsToWasm(onlineCode, w30, w50, w100) {
+    if (wasmMod && typeof wasmMod._web_net_set_queue_counts === "function") {
+      wasmMod._web_net_set_queue_counts(onlineCode, w30, w50, w100);
+    }
+  }
+
+  function stopQueuePolling() {
+    if (queuePollTimer !== null) {
+      clearInterval(queuePollTimer);
+      queuePollTimer = null;
+    }
+    queuePollSeq++;
+  }
+
+  async function pollQueueStatusOnce() {
+    const seq = ++queuePollSeq;
+    const targetUrl = `${serverUrl}/api/status`;
+    try {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+      let res;
+      try {
+        res = await fetch(targetUrl, {
+          method: "GET",
+          headers: { "X-Client-Id": clientTag },
+          cache: "no-store",
+          signal: controller ? controller.signal : undefined,
+        });
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+      if (seq !== queuePollSeq) return;
+      if (!res || !res.ok) {
+        state.queueCounts = { online: false, calc30: 0, calc50: 0, calc100: 0 };
+        pushQueueCountsToWasm(0, 0, 0, 0);
+        return;
+      }
+      const data = await res.json();
+      if (seq !== queuePollSeq) return;
+      if (data && data.ok && data.queues) {
+        const w30 = Math.max(0, Number(data.queues.calc30?.waiting) || 0);
+        const w50 = Math.max(0, Number(data.queues.calc50?.waiting) || 0);
+        const w100 = Math.max(0, Number(data.queues.calc100?.waiting) || 0);
+        state.queueCounts = { online: true, calc30: w30, calc50: w50, calc100: w100 };
+        pushQueueCountsToWasm(1, w30, w50, w100);
+      } else {
+        state.queueCounts = { online: false, calc30: 0, calc50: 0, calc100: 0 };
+        pushQueueCountsToWasm(0, 0, 0, 0);
+      }
+    } catch {
+      if (seq !== queuePollSeq) return;
+      state.queueCounts = { online: false, calc30: 0, calc50: 0, calc100: 0 };
+      pushQueueCountsToWasm(0, 0, 0, 0);
+    }
+  }
+
+  function startQueuePolling() {
+    stopQueuePolling();
+    state.queueCounts = { online: null, calc30: 0, calc50: 0, calc100: 0 };
+    pushQueueCountsToWasm(-1, 0, 0, 0);
+    pollQueueStatusOnce();
+    queuePollTimer = setInterval(() => {
+      pollQueueStatusOnce();
+    }, QUEUE_POLL_INTERVAL_MS);
+  }
+
+  function attachWasm(mod, leftHandedFn) {
+    stopQueuePolling();
+    lastSceneId = -1;
+    wasmMod = mod || null;
+    getIsLeftHanded = typeof leftHandedFn === "function" ? leftHandedFn : () => false;
+    inWasmMatch = false;
+    lastLocalSeq = wasmMod ? wasmMod._web_net_get_local_packet_seq() >>> 0 : 0;
+    lastProgressSent = -1;
+    finishSent = false;
+    lastDnfGraceSec = -1;
+    inviteAutoEntered = false;
+
+    if (wasmMod && typeof wasmMod._web_lobby_set_player_name === "function") {
+      withWasmCString(wasmMod, myProfile.name, (ptr) => {
+        wasmMod._web_lobby_set_player_name(ptr);
+      });
+    }
+    syncLobbyToWasm();
+  }
+
+  function detachWasm() {
+    stopQueuePolling();
+    lastSceneId = -1;
+    wasmMod = null;
+    inWasmMatch = false;
+  }
+
+  function stepFrame(mod = wasmMod) {
+    if (!mod) return;
+
+    const curScene = typeof mod._web_get_current_scene === "function" ? mod._web_get_current_scene() : -1;
+    if (curScene !== lastSceneId) {
+      if (curScene === SCENE_WIRELESS_MENU) {
+        startQueuePolling();
+      } else if (lastSceneId === SCENE_WIRELESS_MENU) {
+        stopQueuePolling();
+      }
+      lastSceneId = curScene;
+    }
+
+    // 1. Auto-enter ?room=XXXX invite link once boot logos reach SCENE_TITLE
+    if (
+      !inviteAutoEntered &&
+      state.pendingInviteCode &&
+      typeof mod._web_lobby_open_invite === "function" &&
+      mod._web_get_current_scene() === SCENE_TITLE
+    ) {
+      inviteAutoEntered = true;
+      const code = state.pendingInviteCode;
+      state.pendingInviteCode = null;
+      withWasmCString(mod, code, (ptr) => {
+        mod._web_lobby_open_invite(ptr);
+      });
+    }
+
+    // 2. Drain native DS Lobby -> JS action queue
+    pollLobbyActions(mod);
+
+    // 3. Keep countdown seconds ticking cleanly inside DS Waiting Room
+    if (state.phase === "countdown") {
+      const sec = computeCountdownSec();
+      if (sec !== lastLobbyCountdownSec) {
+        syncLobbyToWasm();
+      }
+    }
+
+    // 4. Forward live WhComm race packets (progress / finish) while racing
+    if (inWasmMatch && ws && ws.readyState === WebSocket.OPEN && state.phase === "racing") {
+      const seq = mod._web_net_get_local_packet_seq() >>> 0;
+      if (seq !== lastLocalSeq) {
+        lastLocalSeq = seq;
+        const cmd = mod._web_net_get_local_packet_cmd();
+        const payload = mod._web_net_get_local_packet_payload() >>> 0;
+        if (cmd === 3) {
+          const q = payload & 0xff;
+          if (q > lastProgressSent) {
+            lastProgressSent = q;
+            sendJson({ type: "progress", q });
+          }
+        } else if (cmd === 4 && !finishSent) {
+          finishSent = true;
+          const frames = payload & 0xffff;
+          sendJson({ type: "finish", frames });
+        }
+      }
+      syncDnfGraceToWasm();
+    }
+  }
+
+  function handleKeyboardEvent(e) {
+    if (!wasmMod || typeof wasmMod._web_lobby_wants_keyboard !== "function") return false;
+    if (!wasmMod._web_lobby_wants_keyboard()) return false;
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+
+    let code = 0;
+    if (e.key === "Backspace") code = 8;
+    else if (e.key === "Enter") code = 13;
+    else if (e.key === "Escape") code = 27;
+    else if (e.key && e.key.length === 1) {
+      const cp = e.key.charCodeAt(0);
+      if (cp >= 0x20 && cp <= 0x7e) code = cp;
+    }
+    if (!code) return false;
+
+    e.preventDefault();
+    wasmMod._web_lobby_key_input(code);
+    return true;
+  }
+
+  function inspectMatch() {
+    if (!wasmMod) return null;
+    const count = wasmMod._web_net_get_calc_question_count();
+    const problems = [];
+    for (let i = 0; i < Math.min(count, 100); i++) {
+      problems.push(wasmMod._web_net_get_calc_problem_encoded(i));
+    }
+    return {
+      sceneId: wasmMod._web_get_current_scene(),
+      frameCount: wasmMod._web_get_frame_count(),
+      questionCount: count,
+      problems,
+      resultRank: wasmMod._web_net_get_vs_result_rank(),
+      resultPlayerCount: wasmMod._web_net_get_vs_result_player_count(),
+      scoreboardPage: wasmMod._web_net_get_scoreboard_page(),
+      scoreboardTotalPages: wasmMod._web_net_get_scoreboard_total_pages(),
+    };
+  }
+
+  function inspectLobby() {
+    if (!wasmMod || typeof wasmMod._web_lobby_get_substate !== "function") return null;
+    return {
+      sceneId: wasmMod._web_get_current_scene(),
+      subState: wasmMod._web_lobby_get_substate(),
+      roomCode: readWasmCString(wasmMod, wasmMod._web_lobby_get_room_code()),
+      wantsKeyboard: Boolean(wasmMod._web_lobby_wants_keyboard()),
+      lastCopiedUrl,
+    };
+  }
+
+  return {
+    getServerUrl: () => serverUrl,
+    getClientTag: () => clientTag,
+    setServerUrl,
+    checkHealth,
+    submitFeedback,
+    refreshQueueStatus: pollQueueStatusOnce,
+    joinPublic,
+    createPrivate,
+    joinPrivate,
+    setReady,
+    hostStart,
+    playAgain,
+    leave,
+    getState,
+    clearPendingInvite,
+    onStateChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    attachWasm,
+    detachWasm,
+    stepFrame,
+    handleKeyboardEvent,
+    inspectMatch,
+    inspectLobby,
+    // Test helpers for headless finish transmission without handwriting delay
+    sendFinishForTest(frames) {
+      if (finishSent) return false;
+      finishSent = true;
+      return sendJson({ type: "finish", frames: Math.floor(Number(frames)) });
+    },
+    sendProgressForTest(q) {
+      return sendJson({ type: "progress", q: Math.floor(Number(q)) });
+    },
+  };
+}

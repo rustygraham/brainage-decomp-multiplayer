@@ -1,0 +1,11 @@
+typedef unsigned int AudioWord;
+typedef unsigned char AudioByte;
+typedef struct AudioSetupPrefix {void *buffer;AudioWord heap;} AudioSetupPrefix;
+extern const char data_020cc848[],data_020cc864[];
+extern void *AppHeap_Alloc(AudioWord,int);
+extern void NNS_SndInit(void);
+extern AudioWord NNS_SndHeapCreate(void *,AudioWord);
+extern void NNS_SndArcInit(void *,const char *,AudioWord,int);
+extern void NNS_SndArcPlayerSetup(AudioWord),NNS_SndArcStrmInit(int,AudioWord),NNS_SndArcStrmSetupPlayer(AudioWord);
+extern int NNS_SndArcLoadGroup(int,AudioWord);
+extern void Audio_InitSoundSystem(AudioSetupPrefix *,int,int);

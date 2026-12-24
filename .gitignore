@@ -1,0 +1,32 @@
+# Local workspace, reports, and user ROMs (never commit)
+local/
+
+# Build outputs & generated web assets
+build/
+dist/
+web/wasm/
+web/.nojekyll
+node_modules/
+server/node_modules/
+server/.wrangler/
+server/package-lock.json
+.wrangler/
+
+# Binary / ROM / Save / Media / Compiler artifacts
+*.nds
+*.srl
+*.rom
+*.bin
+*.sav
+*.o
+*.a
+*.wasm
+*.js.map
+*.png
+*.wav
+
+# Python & OS caches
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

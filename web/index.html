@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#EEF1F5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Brain Age">
+  <title>Brain Age · Web</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="./wasm/apple-touch-icon.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+<div id="app" class="app" data-view="player" data-layout="book-right" data-rom="none" data-gate="open" data-theme="light" data-mode="float">
+
+  <!-- ============ Inline SVG Icon Sprite ============ -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+      <symbol id="i-sound-off" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13L7 14.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2.5 12H5M19 12h2.5M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.2A8 8 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z"/></symbol>
+      <!-- Classic 3-finger + thumb hand icon (Right hand: thumb on LEFT) -->
+      <symbol id="i-hand-right" viewBox="0 0 24 24">
+        <path d="M8.4 14.2V5.4a1.8 1.8 0 0 1 3.6 0v5.8M12 5.4V3.8a1.9 1.9 0 0 1 3.8 0v7.4M15.8 6.8a1.85 1.85 0 0 1 3.7 0v7.2c0 4.2-2.7 7.2-6.8 7.2-3.4 0-5.7-1.7-7.4-4.6l-2-3.3a1.75 1.75 0 0 1 3-1.8l2.1 2.7"/>
+      </symbol>
+      <!-- Exact horizontal mirror (Left hand: thumb on RIGHT) -->
+      <symbol id="i-hand-left" viewBox="0 0 24 24">
+        <g transform="translate(24 0) scale(-1 1)">
+          <path d="M8.4 14.2V5.4a1.8 1.8 0 0 1 3.6 0v5.8M12 5.4V3.8a1.9 1.9 0 0 1 3.8 0v7.4M15.8 6.8a1.85 1.85 0 0 1 3.7 0v7.2c0 4.2-2.7 7.2-6.8 7.2-3.4 0-5.7-1.7-7.4-4.6l-2-3.3a1.75 1.75 0 0 1 3-1.8l2.1 2.7"/>
+        </g>
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6"/></symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6"/><path d="M4 4l16 16"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+      <symbol id="i-feedback" viewBox="0 0 24 24"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-6.2L6 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5z"/><path d="M8.5 8.8h7M8.5 11.8h4.5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+      <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+      <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+      <symbol id="i-step" viewBox="0 0 24 24"><path d="M6.5 5.5v13l8-6.5z"/><path d="M18 6v12"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19.5h14"/></symbol>
+      <symbol id="i-cart" viewBox="0 0 24 24"><path d="M6 3.5h9.5l2.5 2.5v14.5H6z"/><path d="M9 3.5v4.5h6V3.5M9 14h6M9 17h4"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14.5v2"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l8.5 15h-17z"/><path d="M12 10v4M12 17v.01"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></symbol>
+      <symbol id="i-recenter" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="10" rx="2"/><path d="M8 4.5a6 6 0 0 1 8.5 0M16.5 2.5v2h-2"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17.5 10.5h.01M8 14h8"/></symbol>
+      <symbol id="i-install" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M12 7.5v7M9 11.5l3 3 3-3M9 17.5h6"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- ===================================================================== -->
+  <!--  VIEW A · PLAYER                                                       -->
+  <!-- ===================================================================== -->
+  <main id="player-view" class="player-view" aria-label="Brain Age">
+    <div id="stage" class="stage">
+
+      <!-- The book is a single component. It is re-parented into #dev-book-slot in Developer View. -->
+      <section id="book" class="book" aria-label="Game screens">
+        <div class="book-shell">
+          <figure id="page-top" class="page page--top" data-role="reading">
+            <figcaption class="page-label"><b id="label-top-engine">Main</b><span>Top · Reading</span><span class="mono" data-bind="rotation">90° CCW</span></figcaption>
+            <div class="page-well">
+              <canvas id="screen-top" class="screen" width="192" height="256" aria-label="Top screen (reading page)"></canvas>
+            </div>
+          </figure>
+
+          <div class="book-spine" aria-hidden="true"></div>
+
+          <figure id="page-touch" class="page page--touch" data-role="touch">
+            <figcaption class="page-label"><b id="label-touch-engine">Sub</b><span>Touch · Writing</span><span class="mono" data-bind="rotation">90° CCW</span></figcaption>
+            <div class="page-well">
+              <canvas id="screen-touch" class="screen screen--touch" width="192" height="256" aria-label="Touch screen (writing page). Write or tap here."></canvas>
+            </div>
+          </figure>
+
+          <div id="book-pause" class="book-pause" aria-hidden="true">
+            <div class="pause-tag">
+              <span class="pause-title">Paused</span>
+              <button id="book-resume" class="btn btn--ink btn-sm" type="button"><svg class="icon"><use href="#i-play"/></svg>Resume</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Vision Pro–style floating bottom move pill (T=6px, G=12px, D=15px; hidden in Compact Mode) -->
+        <button id="book-move-pill" class="book-move-pill" type="button"
+                aria-label="Move screens. Press and hold, then drag. Double-click to recenter. Arrow keys nudge."
+                aria-describedby="move-pill-hint">
+          <span class="move-pill-bar" aria-hidden="true"><span class="move-pill-fill"></span></span>
+        </button>
+        <div id="move-pill-hint" class="move-pill-hint" role="tooltip">Hold to move · Double-click to recenter</div>
+
+        <!-- Mathematically concentric corner resize arc (hidden in Compact Mode)
+             Sits under the non-touch reading page: bottom-left in Right-Hand (90° CCW) & Vertical (0°),
+             bottom-right in Left-Hand (90° CW).
+             Matched pair with move pill: R_frame=18px, T=6px, G=12px, D=G+T/2=15px => R_arc = 33px. -->
+        <div id="book-resize-wrap" class="book-resize-wrap">
+          <svg class="resize-arc-svg" viewBox="0 0 72 72" width="72" height="72">
+            <path id="book-resize-arc" class="resize-arc-hit"
+                  d="M 49.48 21.90 A 34 34 0 0 1 21.90 49.48"
+                  role="slider" tabindex="0"
+                  aria-label="Resize screens. Press and hold, then drag diagonally, or use arrow keys. Double-click to reset to 2×."
+                  aria-describedby="resize-hint"
+                  aria-valuemin="100" aria-valuemax="300" aria-valuenow="200"/>
+            <path class="resize-arc-stroke" d="M 48.02 23.98 A 33 33 0 0 1 23.98 48.02"/>
+            <path class="resize-arc-progress" d="M 48.02 23.98 A 33 33 0 0 1 23.98 48.02"/>
+          </svg>
+          <div id="resize-hint" class="resize-hint" role="tooltip">Hold to resize · Double-click to reset</div>
+          <div id="resize-readout" class="resize-readout mono" aria-hidden="true">2.00× · 384×512</div>
+        </div>
+      </section>
+
+      <p id="rotate-hint" class="rotate-hint">
+        <svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>
+        <span>Turn your phone sideways for larger pages</span>
+        <button id="rotate-hint-dismiss" class="icon-btn icon-btn--xs" type="button" aria-label="Dismiss hint"><svg class="icon"><use href="#i-close"/></svg></button>
+      </p>
+    </div>
+
+    <!-- Floating Quick Toolbar (4 balanced press-and-hold buttons) -->
+    <nav id="player-chrome" class="player-chrome" aria-label="Quick controls">
+      <span class="chrome-mark" aria-hidden="true">Brain Age</span>
+      <div class="qb-hold-wrap qb-hold-wrap--sound">
+        <button id="btn-sound" class="icon-btn icon-btn--hold" type="button"
+                aria-pressed="true"
+                aria-label="Sound on. Hold to toggle sound."
+                aria-describedby="sound-hint"
+                title="Hold to toggle sound">
+          <svg class="hold-ring" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="hold-ring-track" cx="22" cy="22" r="20"/>
+            <circle class="hold-ring-progress" cx="22" cy="22" r="20"/>
+          </svg>
+          <svg class="icon icon--on"><use href="#i-sound"/></svg>
+          <svg class="icon icon--off"><use href="#i-sound-off"/></svg>
+        </button>
+        <span id="sound-hint" class="hold-hint" role="tooltip">Hold to toggle sound</span>
+      </div>
+      <div class="qb-hold-wrap qb-hold-wrap--feedback">
+        <button id="btn-feedback" class="icon-btn icon-btn--hold" type="button"
+                aria-haspopup="dialog" aria-controls="feedback-dialog" aria-expanded="false"
+                aria-label="Send feedback. Hold to open feedback."
+                aria-describedby="feedback-hint"
+                title="Hold to send feedback">
+          <svg class="hold-ring" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="hold-ring-track" cx="22" cy="22" r="20"/>
+            <circle class="hold-ring-progress" cx="22" cy="22" r="20"/>
+          </svg>
+          <svg class="icon"><use href="#i-feedback"/></svg>
+        </button>
+        <span id="feedback-hint" class="hold-hint" role="tooltip">Hold to send feedback</span>
+      </div>
+      <div class="qb-hold-wrap hand-btn-wrap">
+        <button id="btn-hand" class="icon-btn icon-btn--hold icon-btn--hand" type="button"
+                data-hand="right"
+                aria-label="Right-handed (90° CCW). Hold to switch hand."
+                aria-describedby="hand-hint"
+                title="Hold to switch hand (L ↔ R)">
+          <svg class="hold-ring hand-ring" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="hold-ring-track hand-ring-track" cx="22" cy="22" r="20"/>
+            <circle class="hold-ring-progress hand-ring-progress" cx="22" cy="22" r="20"/>
+          </svg>
+          <svg class="icon icon--hand-r"><use href="#i-hand-right"/></svg>
+          <svg class="icon icon--hand-l"><use href="#i-hand-left"/></svg>
+        </button>
+        <span id="hand-hint" class="hold-hint hand-hint" role="tooltip">Hold to switch hand</span>
+      </div>
+      <div class="qb-hold-wrap qb-hold-wrap--settings">
+        <button id="btn-settings" class="icon-btn icon-btn--hold" type="button"
+                aria-haspopup="dialog" aria-controls="settings" aria-expanded="false"
+                aria-label="Settings. Hold to open settings."
+                aria-describedby="settings-hint"
+                title="Hold to open settings">
+          <svg class="hold-ring" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="hold-ring-track" cx="22" cy="22" r="20"/>
+            <circle class="hold-ring-progress" cx="22" cy="22" r="20"/>
+          </svg>
+          <svg class="icon"><use href="#i-settings"/></svg>
+        </button>
+        <span id="settings-hint" class="hold-hint" role="tooltip">Hold to open settings</span>
+      </div>
+    </nav>
+
+    <!-- First run / Bring-your-own-ROM (reuses the exact closed book shell) -->
+    <section id="rom-gate" class="rom-gate" data-state="ready" aria-labelledby="gate-title">
+      <div id="book-cover" class="cover">
+        <span class="cover-band" aria-hidden="true"></span>
+        <div class="cover-inner">
+          <header class="cover-head">
+            <h1 id="gate-title" class="cover-title">Brain Age</h1>
+            <p class="cover-sub">Train Your Brain in Minutes a Day!</p>
+          </header>
+
+          <div id="rom-drop" class="drop" aria-live="polite">
+            <div class="drop-art" aria-hidden="true">
+              <svg class="icon icon--lg drop-icon drop-icon--cart"><use href="#i-cart"/></svg>
+              <svg class="icon icon--lg drop-icon drop-icon--warn"><use href="#i-alert"/></svg>
+              <svg class="icon icon--lg drop-icon drop-icon--ok"><use href="#i-check"/></svg>
+            </div>
+
+            <div class="drop-copy" data-for="ready">
+              <p class="drop-title">Load your Brain Age ROM</p>
+              <p class="drop-hint">Drop your <span class="mono">.nds</span> file anywhere here, or</p>
+              <button id="rom-choose" class="btn btn--ink" type="button">Choose .nds file…</button>
+            </div>
+            <div class="drop-copy" data-for="dragover">
+              <p class="drop-title">Release to verify locally</p>
+              <p class="drop-hint">Processed strictly on this device.</p>
+            </div>
+            <div class="drop-copy" data-for="verifying">
+              <p id="rom-verifying-title" class="drop-title">Verifying ROM locally…</p>
+              <p id="rom-gate-file" class="drop-file mono">Checking cached ROM…</p>
+              <div class="progress" aria-hidden="true"><span></span></div>
+              <p class="drop-hint">Checking cartridge header and SHA-256 checksum on device</p>
+            </div>
+            <div class="drop-copy" data-for="mismatch">
+              <p class="drop-title">ROM verification failed</p>
+              <p id="rom-gate-detail" class="drop-hint">This file’s header doesn’t match Brain Age (USA Rev 1). Nothing was saved.</p>
+              <dl class="mismatch">
+                <div>
+                  <dt>Found</dt>
+                  <dd>
+                    <span id="rom-found" class="mismatch__title">Not a Nintendo DS ROM</span>
+                    <span id="rom-found-code" class="mismatch__code mono">Invalid NDS header</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Expected</dt>
+                  <dd>
+                    <span class="mismatch__title">Brain Age (USA Rev 1)</span>
+                    <span id="rom-expected" class="mismatch__code mono">NTR-ANDE-USA · Rev 1</span>
+                  </dd>
+                </div>
+              </dl>
+              <div class="drop-actions">
+                <button id="rom-retry" class="btn" type="button">Choose another .nds file</button>
+                <button id="rom-cancel" class="btn btn--quiet" type="button" hidden>Keep current ROM</button>
+              </div>
+            </div>
+            <div class="drop-copy" data-for="success">
+              <p class="drop-title">ROM verified</p>
+              <p class="drop-hint">Opening your notebook…</p>
+            </div>
+          </div>
+
+          <p class="cover-privacy">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+            <span><strong>100% local processing.</strong> Your ROM is verified and cached privately in this browser. View source on <a class="inline-link" href="https://github.com/" target="_blank" rel="noopener noreferrer" data-github-link>GitHub</a></span>
+          </p>
+          <div class="cover-foot">
+            <p>Use a backup dumped from your own cartridge.</p>
+            <p class="cover-foot__rom mono">Brain Age (USA Rev 1) · ANDE</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Player-facing runtime fault -->
+    <section id="player-trap" class="player-trap" role="alertdialog" aria-labelledby="player-trap-title" aria-describedby="player-trap-text">
+      <div class="trap-card">
+        <svg class="icon icon--lg trap-card__icon" aria-hidden="true"><use href="#i-alert"/></svg>
+        <h2 id="player-trap-title">The game stopped unexpectedly</h2>
+        <p id="player-trap-text">Your save data is intact. Reset the runtime to keep training, or export your save first.</p>
+        <div class="trap-card__actions">
+          <button id="player-trap-reset" class="btn btn--ink" type="button"><svg class="icon"><use href="#i-reset"/></svg>Reset game</button>
+          <button id="player-trap-export" class="btn" type="button"><svg class="icon"><use href="#i-download"/></svg>Export .sav</button>
+        </div>
+        <details id="player-trap-details" class="trap-details">
+          <summary>Diagnostic details</summary>
+          <pre id="player-trap-pre" class="mono"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!--  SETTINGS (sheet on phones, right drawer on tablet/desktop,            -->
+  <!--  and re-parented body into right #dev-settings-slot in Developer View) -->
+  <!-- ===================================================================== -->
+  <div id="settings-scrim" class="scrim" data-open="false"></div>
+  <aside id="settings" class="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" data-open="false" tabindex="-1">
+    <div class="sheet-grabber" id="settings-grabber" aria-hidden="true"><span></span></div>
+    <header class="settings-head">
+      <h2 id="settings-title">Settings</h2>
+      <button id="settings-close" class="icon-btn icon-btn--sm" type="button" aria-label="Close settings"><svg class="icon"><use href="#i-close"/></svg></button>
+    </header>
+
+    <div id="settings-body" class="settings-body">
+      <!-- Handedness / Layout & Stylus -->
+      <section class="set-section" aria-labelledby="sec-layout">
+        <h3 id="sec-layout">Screen &amp; Handedness</h3>
+        <div class="layout-pick" role="radiogroup" aria-labelledby="sec-layout">
+          <label class="lp-card">
+            <input type="radio" name="layout" id="set-layout-right" value="book-right">
+            <svg class="lp-art" viewBox="0 0 64 44" aria-hidden="true">
+              <rect class="a-shell" x="1" y="1" width="62" height="42" rx="6"/>
+              <rect class="a-page" x="6" y="6" width="24" height="32" rx="1.5"/>
+              <rect class="a-page a-page--touch" x="34" y="6" width="24" height="32" rx="1.5"/>
+              <path class="a-lines" d="M10 12h16M10 16.5h12M10 21h14"/>
+              <path class="a-ink" d="M39 24c2.5-6 5 4 8-1s4 3.5 7 0"/>
+            </svg>
+            <span class="lp-text"><b>Right hand</b><small>Book · 90° CCW</small></span>
+          </label>
+          <label class="lp-card">
+            <input type="radio" name="layout" id="set-layout-left" value="book-left">
+            <svg class="lp-art" viewBox="0 0 64 44" aria-hidden="true">
+              <rect class="a-shell" x="1" y="1" width="62" height="42" rx="6"/>
+              <rect class="a-page a-page--touch" x="6" y="6" width="24" height="32" rx="1.5"/>
+              <rect class="a-page" x="34" y="6" width="24" height="32" rx="1.5"/>
+              <path class="a-lines" d="M38 12h16M38 16.5h12M38 21h14"/>
+              <path class="a-ink" d="M11 24c2.5-6 5 4 8-1s4 3.5 7 0"/>
+            </svg>
+            <span class="lp-text"><b>Left hand</b><small>Book · 90° CW</small></span>
+          </label>
+        </div>
+        <label class="lp-row">
+          <input type="radio" name="layout" id="set-layout-vertical" value="vertical">
+          <span class="lp-row__dot" aria-hidden="true"></span>
+          <span class="lp-row__text">Standard vertical DS</span>
+          <small class="mono">0°</small>
+        </label>
+        <div class="row row--stylus">
+          <span class="row__label" id="lbl-stylus">Stylus input<small>Palm rejection on the writing page</small></span>
+          <div class="segmented segmented--compact" role="radiogroup" aria-labelledby="lbl-stylus">
+            <label><input type="radio" name="stylus" id="set-stylus-auto" value="auto"><span>Auto</span></label>
+            <label><input type="radio" name="stylus" id="set-stylus-off" value="off"><span>Off</span></label>
+            <label><input type="radio" name="stylus" id="set-stylus-pen" value="pen-only"><span>Stylus only</span></label>
+          </div>
+        </div>
+        <p id="set-stylus-note" class="inline-note" hidden>
+          <span id="set-stylus-note-text">Stylus detected — palm rejection active.</span>
+          <button id="set-stylus-reset" class="link-btn" type="button">Allow finger again</button>
+        </p>
+      </section>
+
+      <!-- Display & Appearance -->
+      <section class="set-section" aria-labelledby="sec-display">
+        <h3 id="sec-display">Display &amp; Appearance</h3>
+        <div class="row row--stack only-float">
+          <div class="row__head">
+            <label for="set-scale" class="row__label">Screen size</label>
+            <output id="set-scale-out" for="set-scale" class="row__value mono">2.00× · 384×512</output>
+          </div>
+          <input id="set-scale" class="range" type="range" min="1" max="3" step="0.05" value="2">
+          <div class="row__actions">
+            <button id="set-scale-native" class="btn btn-sm" type="button" title="1× native DS pixels (192×256 per page)">1×</button>
+            <button id="set-scale-2x" class="btn btn-sm" type="button" title="Default 2× crisp scale (384×512 per page)">2×</button>
+            <button id="set-scale-fit" class="btn btn-sm" type="button">Fit</button>
+            <span class="spacer"></span>
+            <button id="set-recenter" class="btn btn-sm" type="button"><svg class="icon"><use href="#i-recenter"/></svg>Recenter</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="row__label" id="lbl-appearance">Appearance</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="lbl-appearance">
+            <label><input type="radio" name="theme" id="set-theme-light" value="light"><span>Light</span></label>
+            <label><input type="radio" name="theme" id="set-theme-dark" value="dark"><span>Dark</span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sound -->
+      <section class="set-section" aria-labelledby="sec-audio">
+        <h3 id="sec-audio">Sound</h3>
+        <div class="row">
+          <span class="row__label" id="lbl-sound">Audio output</span>
+          <button id="set-sound" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="lbl-sound"><span></span></button>
+        </div>
+        <div class="row">
+          <label for="set-volume" class="row__label">Volume</label>
+          <div class="row__control">
+            <input id="set-volume" class="range" type="range" min="0" max="100" step="1" value="80">
+            <output id="set-volume-out" for="set-volume" class="row__value mono">80%</output>
+          </div>
+        </div>
+      </section>
+
+      <!-- Microphone (Opt-in) -->
+      <section class="set-section" aria-labelledby="sec-mic">
+        <h3 id="sec-mic">Microphone (Opt-in)</h3>
+        <div class="row">
+          <span class="row__label" id="lbl-mic">Microphone (Opt-in)<small>For reading aloud &amp; voice exercises</small></span>
+          <button id="set-mic" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lbl-mic"><span></span></button>
+        </div>
+        <div class="row">
+          <span id="set-mic-status" class="status" data-state="off"><i></i><span>Off</span></span>
+          <div id="set-mic-meter" class="level level--wide" role="meter" aria-label="Microphone input level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+        </div>
+      </section>
+
+      <!-- Session -->
+      <section class="set-section" aria-labelledby="sec-session">
+        <h3 id="sec-session">Session</h3>
+        <div class="btn-row">
+          <button id="set-pause" class="btn" type="button" disabled><svg class="icon icon--pause"><use href="#i-pause"/></svg><svg class="icon icon--play"><use href="#i-play"/></svg><span>Pause</span></button>
+          <button id="set-reset" class="btn" type="button" data-confirm="Tap again to reset" disabled><svg class="icon"><use href="#i-reset"/></svg><span>Reset game</span></button>
+        </div>
+      </section>
+
+      <!-- Save Data & ROM -->
+      <section class="set-section" aria-labelledby="sec-data">
+        <h3 id="sec-data">Save Data &amp; ROM</h3>
+        <div class="rom-card">
+          <svg class="icon rom-card__icon" aria-hidden="true"><use href="#i-cart"/></svg>
+          <div class="rom-card__text">
+            <span id="set-rom-name" class="rom-card__name mono">No ROM loaded</span>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="set-rom-replace" class="btn btn-sm" type="button">Choose ROM…</button>
+          <button id="set-rom-clear" class="btn btn-sm btn--quiet-danger" type="button" data-confirm="Tap again to clear" disabled><svg class="icon"><use href="#i-trash"/></svg><span>Clear cached ROM</span></button>
+        </div>
+        <div class="sram-box">
+          <div class="row__head">
+            <span class="row__label">Save data (256 KiB SRAM)</span>
+            <span id="set-sram-status" class="badge" data-state="neutral"><i></i>Clean</span>
+          </div>
+          <div class="btn-row">
+            <button id="set-sav-export" class="btn btn-sm" type="button" disabled><svg class="icon"><use href="#i-download"/></svg>Export <span class="mono">.sav</span></button>
+            <button id="set-sav-import" class="btn btn-sm" type="button" disabled><svg class="icon"><use href="#i-upload"/></svg>Import <span class="mono">.sav</span></button>
+          </div>
+          <div id="set-backup-wrap" class="backup-wrap" hidden>
+            <label for="set-sav-backup-select" class="backup-label">Restore automatic backup</label>
+            <div class="backup-row">
+              <select id="set-sav-backup-select" class="select-sm" aria-label="Select a saved SRAM backup snapshot"></select>
+              <button id="set-sav-restore" class="btn btn-sm" type="button" data-confirm="Tap to restore"><span>Restore</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="storage-box">
+          <div class="row__head">
+            <span class="row__label">Browser storage</span>
+            <span id="set-storage-badge" class="badge" data-state="neutral"><i></i>Checking…</span>
+          </div>
+          <p id="set-storage-note" class="inline-note" hidden>Temporary browser storage — add to Home Screen or export .sav backups to protect against 7-day browser cleanup.</p>
+        </div>
+      </section>
+
+      <!-- Install App (hidden when already installed/standalone or unsupported) -->
+      <section id="set-pwa-section" class="set-section" aria-labelledby="sec-pwa" hidden>
+        <h3 id="sec-pwa">Install App</h3>
+        <div id="set-pwa-prompt-row" class="row" hidden>
+          <span class="row__label">Offline full-screen app<small>Install on your home screen or desktop</small></span>
+          <button id="set-pwa-install" class="btn btn-sm btn--ink" type="button"><svg class="icon"><use href="#i-install"/></svg>Install App</button>
+        </div>
+        <p id="set-pwa-ios-guide" class="inline-note" hidden>Tap Share → Add to Home Screen for full-screen offline play.</p>
+      </section>
+
+      <!-- Keyboard (fine pointer only) -->
+      <section class="set-section only-fine" aria-labelledby="sec-keys">
+        <h3 id="sec-keys">Keyboard</h3>
+        <ul class="keys" id="set-keys">
+          <li><span class="ds">A</span><kbd data-key="z">Z</kbd></li>
+          <li><span class="ds">B</span><kbd data-key="x">X</kbd></li>
+          <li><span class="ds">X</span><kbd data-key="s">S</kbd></li>
+          <li><span class="ds">Y</span><kbd data-key="a">A</kbd></li>
+          <li><span class="ds ds--wide">L · R</span><kbd data-key="q">Q</kbd><kbd data-key="w">W</kbd></li>
+          <li><span class="ds ds--wide">Start</span><kbd data-key="enter">Enter</kbd></li>
+          <li><span class="ds ds--wide">Select</span><kbd data-key="shift">Shift</kbd></li>
+          <li><span class="ds ds--wide">D-Pad</span><kbd data-key="arrows">← ↑ ↓ →</kbd></li>
+        </ul>
+      </section>
+
+      <!-- Developer access (hidden while already in Developer View) -->
+      <section class="set-section set-section--dev">
+        <button id="set-dev-view" class="dev-row" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-code"/></svg>
+          <span class="dev-row__text"><b>Developer View</b><small>Performance, frame stepping &amp; NitroFS reads</small></span>
+          <svg class="icon dev-row__chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+      </section>
+
+      <p class="settings-foot">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+        <span>100% local processing. View source on <a class="inline-link" href="https://github.com/" target="_blank" rel="noopener noreferrer" data-github-link>GitHub</a></span>
+      </p>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!--  FEEDBACK MODAL (Ceramic Frost · Light & Dark parity)                  -->
+  <!-- ===================================================================== -->
+  <div id="feedback-scrim" class="scrim" data-open="false"></div>
+  <section id="feedback-dialog" class="feedback-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-title" data-open="false" tabindex="-1">
+    <div class="feedback-card">
+      <header class="feedback-head">
+        <div class="feedback-head__title">
+          <svg class="icon" aria-hidden="true"><use href="#i-feedback"/></svg>
+          <h2 id="feedback-title">Send Feedback</h2>
+        </div>
+        <button id="feedback-close" class="icon-btn icon-btn--sm" type="button" aria-label="Close feedback"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <form id="feedback-form" class="feedback-body" novalidate>
+        <div class="fb-field">
+          <span class="fb-label" id="fb-cat-label">Category</span>
+          <div class="fb-chips" role="radiogroup" aria-labelledby="fb-cat-label">
+            <label class="fb-chip"><input type="radio" name="fb-category" value="bug" checked><span>Bug</span></label>
+            <label class="fb-chip"><input type="radio" name="fb-category" value="suggestion"><span>Idea</span></label>
+            <label class="fb-chip"><input type="radio" name="fb-category" value="multiplayer"><span>Multiplayer</span></label>
+            <label class="fb-chip"><input type="radio" name="fb-category" value="other"><span>Other</span></label>
+          </div>
+        </div>
+
+        <div class="fb-field">
+          <div class="fb-label-row">
+            <label for="fb-message" class="fb-label">Message</label>
+            <span id="fb-count" class="fb-count mono">0 / 1000</span>
+          </div>
+          <textarea id="fb-message" class="fb-textarea" rows="4" minlength="5" maxlength="1000" required
+                    placeholder="Share a bug report, multiplayer issue, or suggestion…"></textarea>
+        </div>
+
+        <div class="fb-field">
+          <label for="fb-contact" class="fb-label">Contact <span class="muted">(optional)</span></label>
+          <input id="fb-contact" class="fb-input" type="text" maxlength="100" autocomplete="off"
+                 placeholder="Optional: Discord / GitHub / email">
+        </div>
+
+        <input id="fb-website" class="fb-hp" type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true">
+
+        <label class="fb-check">
+          <input id="fb-include-info" type="checkbox" checked>
+          <span class="fb-check__box" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+          <span class="fb-check__text">
+            <span>Include app info (scene, handedness, screen size)</span>
+            <small id="fb-info-preview" class="mono muted"></small>
+          </span>
+        </label>
+
+        <div id="fb-status" class="fb-status" role="status" aria-live="polite" hidden></div>
+
+        <div class="feedback-actions">
+          <button id="fb-copy-report" class="btn btn-sm" type="button" hidden><svg class="icon"><use href="#i-copy"/></svg>Copy Report</button>
+          <span class="spacer"></span>
+          <button id="fb-cancel" class="btn btn-sm btn--quiet" type="button">Cancel</button>
+          <button id="fb-submit" class="btn btn-sm btn--ink" type="submit">Send Feedback</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!--  VIEW B · DEVELOPER (No Top Bar · Inspector Left · Settings Right)     -->
+  <!-- ===================================================================== -->
+  <div id="dev-view" class="dev-view" data-inspector="open" data-settings="open" aria-label="Developer View" tabindex="-1">
+    <div id="dev-trap" class="dev-trap" role="alert">
+      <svg class="icon dev-trap__icon" aria-hidden="true"><use href="#i-alert"/></svg>
+      <div class="dev-trap__body">
+        <p class="dev-trap__title"><span id="dev-trap-msg" class="mono">Runtime trap</span></p>
+        <p id="dev-trap-meta" class="dev-trap__meta mono">frame 0 · scene —</p>
+        <pre id="dev-trap-stack" class="dev-trap__stack mono"></pre>
+      </div>
+      <div class="dev-trap__actions">
+        <button id="dev-trap-copy" class="btn btn-sm" type="button"><svg class="icon"><use href="#i-copy"/></svg>Copy</button>
+        <button id="dev-trap-reset" class="btn btn-sm btn--ink" type="button"><svg class="icon"><use href="#i-reset"/></svg>Reset</button>
+        <button id="dev-trap-dismiss" class="btn btn-sm btn--icon btn--quiet" type="button" aria-label="Dismiss"><svg class="icon"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+
+    <div class="dev-body">
+      <!-- LEFT Docked Panel: Performance (Collapsible via ‹) -->
+      <aside id="inspector" class="dev-dock dev-dock--left inspector" aria-labelledby="insp-title">
+        <header class="dock-head">
+          <div class="dock-head__title">
+            <h2 id="insp-title">Performance</h2>
+          </div>
+          <button id="dev-collapse-inspector" class="icon-btn icon-btn--sm" type="button" aria-label="Collapse Performance panel" title="Collapse Performance">
+            <svg class="icon"><use href="#i-chev-left"/></svg>
+          </button>
+        </header>
+
+        <div class="inspector-scroll">
+          <section class="insp-group" aria-labelledby="ig-runtime">
+            <h3 id="ig-runtime" class="section-label">Runtime</h3>
+            <!-- Compact micro-row for instant Pause / Step Frame / Reset -->
+            <div class="insp-transport" role="group" aria-label="Execution controls">
+              <button id="dev-pause" class="btn btn-sm" type="button" disabled><svg class="icon icon--pause"><use href="#i-pause"/></svg><svg class="icon icon--play"><use href="#i-play"/></svg><span>Pause</span></button>
+              <button id="dev-step" class="btn btn-sm" type="button" disabled title="Advance one frame (F10) — available while paused"><svg class="icon"><use href="#i-step"/></svg>Step</button>
+              <button id="dev-reset" class="btn btn-sm btn--icon" type="button" disabled aria-label="Reset game" title="Reset game"><svg class="icon"><use href="#i-reset"/></svg></button>
+            </div>
+            <dl class="kv">
+              <div class="kv-row"><dt>Game FPS</dt><dd id="insp-fps">—</dd></div>
+              <div class="kv-spark"><canvas id="insp-fps-spark" class="spark" width="320" height="28" aria-hidden="true"></canvas></div>
+              <div class="kv-row"><dt>Frame</dt><dd id="insp-frame">—</dd></div>
+              <div class="kv-row"><dt>Active Scene</dt><dd id="insp-scene">—</dd></div>
+              <div class="kv-row"><dt>Display Swap</dt><dd id="insp-swap">—</dd></div>
+            </dl>
+          </section>
+
+          <section class="insp-group" aria-labelledby="ig-video">
+            <h3 id="ig-video" class="section-label">Video</h3>
+            <dl class="kv">
+              <div class="kv-row"><dt>REG_DISPCNT</dt><dd id="insp-dispcnt"><span class="hx">0x</span>00000000</dd></div>
+              <div class="kv-row"><dt>REG_DISPCNT_SUB</dt><dd id="insp-dispcnt-sub"><span class="hx">0x</span>00000000</dd></div>
+              <div class="kv-row kv-row--meter"><dt>VRAM non-zero</dt><dd id="insp-vram">0 / 671,744 B</dd><div class="meter"><span id="insp-vram-bar"></span></div></div>
+              <div class="kv-row kv-row--meter"><dt>PAL non-zero</dt><dd id="insp-pal">0 / 2,048 B</dd><div class="meter"><span id="insp-pal-bar"></span></div></div>
+              <div class="kv-row kv-row--meter"><dt>OAM non-zero</dt><dd id="insp-oam">0 / 2,048 B</dd><div class="meter"><span id="insp-oam-bar"></span></div></div>
+            </dl>
+          </section>
+
+          <section class="insp-group" aria-labelledby="ig-storage">
+            <h3 id="ig-storage" class="section-label">Storage &amp; Audio</h3>
+            <dl class="kv">
+              <div class="kv-row"><dt>NitroFS Files</dt><dd id="insp-nitro-files">—</dd></div>
+              <div class="kv-row"><dt>FS_OpenFile Calls</dt><dd id="insp-fs-calls">—</dd></div>
+              <div class="kv-row kv-row--block"><dt>Last FS Path</dt><dd id="insp-fs-last">—</dd></div>
+              <div class="kv-row"><dt>Save SRAM <span class="muted">256 KiB</span></dt><dd><span id="insp-sram" class="badge" data-state="neutral"><i></i>Clean</span></dd></div>
+              <div class="kv-row"><dt>Audio Engine</dt><dd id="insp-audio">—</dd></div>
+            </dl>
+          </section>
+
+          <section class="insp-group insp-group--log" aria-labelledby="ig-log">
+            <div class="insp-group__head">
+              <h3 id="ig-log" class="section-label">Recent NitroFS Reads</h3>
+              <button id="insp-log-clear" class="btn btn-xs btn--quiet" type="button">Clear</button>
+            </div>
+            <ol id="insp-fs-log" class="fs-log mono" aria-live="off"></ol>
+          </section>
+        </div>
+      </aside>
+
+      <!-- CENTER Stage: Full-height Dual-Screen Book (2.00x default, movable & resizable) -->
+      <section class="dev-stage" aria-label="Developer screen stage">
+        <div id="dev-scale" class="dev-scale-pill mono muted">2.00× · 384×512 per page (768×512)</div>
+        <div id="dev-book-slot" class="dev-book-slot"></div>
+      </section>
+
+      <!-- RIGHT Docked Panel: Unified Settings (re-parents #settings-body; collapsible via ›) -->
+      <aside id="dev-settings-panel" class="dev-dock dev-dock--right" aria-labelledby="dev-settings-title">
+        <header class="dock-head">
+          <h2 id="dev-settings-title">Settings</h2>
+          <button id="dev-collapse-settings" class="icon-btn icon-btn--sm" type="button" aria-label="Collapse Settings panel" title="Collapse Settings">
+            <svg class="icon"><use href="#i-chevron"/></svg>
+          </button>
+        </header>
+        <div id="dev-settings-slot" class="dev-settings-slot"></div>
+      </aside>
+    </div>
+
+    <!-- Floating Re-open Triggers (visible only when corresponding sidebar is collapsed) -->
+    <button id="dev-reopen-inspector" class="dev-reopen dev-reopen--left" type="button" aria-controls="inspector" aria-expanded="false" title="Open Performance">
+      <svg class="icon" aria-hidden="true"><use href="#i-panel-left"/></svg>
+      <span>Performance</span>
+    </button>
+    <button id="dev-reopen-settings" class="dev-reopen dev-reopen--right" type="button" aria-controls="dev-settings-panel" aria-expanded="false" title="Open Settings">
+      <span>Settings</span>
+      <svg class="icon" aria-hidden="true"><use href="#i-panel-right"/></svg>
+    </button>
+
+    <!-- Bottom-left Exit Developer View button -->
+    <button id="dev-exit" class="btn btn-sm btn--ink dev-exit-fab" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>
+      <span>Exit Developer View</span>
+    </button>
+  </div>
+
+  <!-- Hidden file inputs (shared by Player + Developer views) -->
+  <input id="rom-input" class="sr-only" type="file" accept=".nds,.srl,application/octet-stream" tabindex="-1" aria-hidden="true">
+  <input id="sav-input" class="sr-only" type="file" accept=".sav,.bin,application/octet-stream" tabindex="-1" aria-hidden="true">
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</div>
+</body>
+</html>

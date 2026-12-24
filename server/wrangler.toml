@@ -1,0 +1,19 @@
+name = "brainage-multiplayer-server"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "MATCHMAKER"
+class_name = "MatchmakerDO"
+
+[[durable_objects.bindings]]
+name = "BATTLE_ROOM"
+class_name = "BattleRoomDO"
+
+[[durable_objects.bindings]]
+name = "FEEDBACK"
+class_name = "FeedbackDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchmakerDO", "BattleRoomDO", "FeedbackDO"]
