@@ -887,7 +887,7 @@ static void sb_redraw(int allFinished) {
                                4, 224, 184, 26, buf, R_DARK);
     } else {
         WebUi_DrawTextCentered(g_sb.textMgr, sb_text_set_px, (void *)1,
-                               4, 224, 184, 26, "Tap Next to play again", R_DARK);
+                               4, 224, 184, 26, "Tap Next for rematch", R_DARK);
     }
 
     /* ---- Sub (right) screen controls ----
