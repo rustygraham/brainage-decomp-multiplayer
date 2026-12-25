@@ -644,7 +644,7 @@ async function toggleFullscreen() {
 }
 
 let fullscreenHoldCtrl = null;
-let fullscreenBtnWasShown = false;
+let fullscreenAutoHintShown = false;
 let fullscreenAutoHintTimer = 0;
 
 function renderFullscreenUi() {
@@ -659,9 +659,21 @@ function renderFullscreenUi() {
     el.setFullscreenBtn.querySelector("use")?.setAttribute("href", fsActive ? "#i-fullscreen-exit" : "#i-fullscreen");
   }
 
-  const canShowQuickbarFs = !standalone && !fsActive && canFs;
+  const canShowQuickbarFs = !standalone && canFs;
   if (el.fullscreenBtnWrap) {
     el.fullscreenBtnWrap.hidden = !canShowQuickbarFs;
+  }
+  if (el.btnFullscreen) {
+    el.btnFullscreen.querySelector(".icon use")?.setAttribute("href", fsActive ? "#i-fullscreen-exit" : "#i-fullscreen");
+    el.btnFullscreen.setAttribute(
+      "aria-label",
+      fsActive ? "Exit full screen. Hold to exit full screen." : "Full screen. Hold to enter full screen."
+    );
+    el.btnFullscreen.setAttribute("title", fsActive ? "Hold to exit full screen" : "Hold to enter full screen");
+  }
+  const fsHintEl = $("#fullscreen-btn-hint");
+  if (fsHintEl) {
+    fsHintEl.textContent = fsActive ? "Hold to exit full screen" : "Hold to enter full screen";
   }
 
   const activelyVisible =
@@ -672,16 +684,15 @@ function renderFullscreenUi() {
     mode() === "compact" &&
     matchMedia("(orientation: landscape)").matches;
 
-  if (activelyVisible && !fullscreenBtnWasShown) {
-    fullscreenBtnWasShown = true;
+  if (activelyVisible && !fsActive && !fullscreenAutoHintShown) {
+    fullscreenAutoHintShown = true;
     clearTimeout(fullscreenAutoHintTimer);
     fullscreenAutoHintTimer = setTimeout(() => {
       if (fullscreenHoldCtrl && !isFullscreenActive() && !isStandalonePwa()) {
         fullscreenHoldCtrl.showHint(3200);
       }
     }, 240);
-  } else if (!activelyVisible) {
-    fullscreenBtnWasShown = false;
+  } else if (!activelyVisible || fsActive) {
     clearTimeout(fullscreenAutoHintTimer);
     if (el.fullscreenBtnWrap) el.fullscreenBtnWrap.classList.remove("show-hint");
   }
@@ -1686,21 +1697,31 @@ async function ensureAudioStarted() {
   if (audioCtx && audioNode) {
     if (audioCtx.state === "suspended") {
       try {
-        await audioCtx.resume();
+        audioCtx.resume().catch(() => {});
       } catch {
         /* awaiting user gesture */
       }
     }
     return true;
   }
-  if (audioInitPromise) return audioInitPromise;
+  if (audioInitPromise) {
+    if (audioCtx && audioCtx.state === "suspended") {
+      try {
+        audioCtx.resume().catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    }
+    return audioInitPromise;
+  }
   audioInitPromise = (async () => {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return false;
       audioCtx = new AudioCtx();
       if (audioCtx.state === "suspended") {
-        await audioCtx.resume();
+        // Fire non-blockingly so worklet setup never stalls when called outside a strict gesture
+        audioCtx.resume().catch(() => {});
       }
       await audioCtx.audioWorklet.addModule(new URL("./audio-worklet.js", import.meta.url).href);
       audioNode = new AudioWorkletNode(audioCtx, "brainage-audio-processor", {
@@ -1732,6 +1753,15 @@ async function ensureAudioStarted() {
     }
   })();
   return audioInitPromise;
+}
+
+// Unlock Web Audio on the very first user gesture anywhere on the page (ROM picker,
+// fullscreen toggle, left/right screen tap, or keypress) so BGM plays immediately.
+function unlockAudioFromGesture() {
+  ensureAudioStarted();
+}
+for (const evName of ["pointerdown", "touchstart", "click", "keydown"]) {
+  document.addEventListener(evName, unlockAudioFromGesture, { capture: true, passive: true });
 }
 
 function resetAudioRing() {
@@ -2619,6 +2649,7 @@ async function mountAndBootRom(romBytes, romMeta, { showToast = false } = {}) {
    ROM Intake (Header Decode -> SHA-256 Verify -> Cache & Boot)
    ====================================================================== */
 function chooseRom() {
+  ensureAudioStarted();
   el.romInput.value = "";
   el.romInput.click();
 }

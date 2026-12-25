@@ -113,6 +113,7 @@ static inline int32_t snd_attack_coeff(uint8_t r) {
 
 static inline int32_t snd_decay_step(uint8_t r) {
     if (r >= 127u) return 0xFFFF;
+    if (r == 126u) return 0x3C00;
     if (r >= 50u)  return (int32_t)(0x1E00u / (uint32_t)(126u - r));
     return (int32_t)(r * 2u + 1u);
 }

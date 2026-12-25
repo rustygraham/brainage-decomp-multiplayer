@@ -128,6 +128,9 @@ typedef struct WebLobbyState {
     uint16_t savedBg0Cnt;
     uint16_t savedBg1Cnt;
     uint16_t savedBg3Cnt;
+    uint32_t savedBg0Ofs;
+    uint32_t savedBg1Ofs;
+    uint8_t  lastLeftHanded;
 
     /* Touch edge detection + press highlight */
     int      prevTouchDown;
@@ -468,18 +471,28 @@ static void init_text_palette(uint16_t *pal15) {
 /* ---- Main Screen Mode Switching (DocDialog 3D vs Full Card) ---- */
 
 static void apply_main_mode(int wantCard) {
-    if (wantCard == g_lb.mainIsCard) return;
+    if (wantCard == g_lb.mainIsCard) {
+        if (wantCard) {
+            NDS_REG32(0x04000010u) = 0u; /* Main BG0 HOFS/VOFS = 0 (32x24 1:1 map) */
+            NDS_REG32(0x04000014u) = 0u; /* Main BG1 HOFS/VOFS = 0 (32x24 1:1 map) */
+        }
+        return;
+    }
     g_lb.mainIsCard = wantCard;
     if (wantCard) {
         NDS_REG32(0x04000000u) = (g_lb.savedDispcnt & ~0x1F08u) | 0x0700u;
         NDS_REG16(0x04000008u) = (uint16_t)((8u << 2) | (1u << 8) | 0u);  /* Main BG0: Text prio 0 */
         NDS_REG16(0x0400000Au) = (uint16_t)((1u << 2) | (0u << 8) | 1u);  /* Main BG1: Card prio 1 */
         NDS_REG16(0x0400000Cu) = (uint16_t)((NDS_REG16(0x0400000Cu) & ~3u) | 2u);
+        NDS_REG32(0x04000010u) = 0u; /* Zero scroll offsets (Left-Handed native sets VOFS=64) */
+        NDS_REG32(0x04000014u) = 0u;
     } else {
         NDS_REG32(0x04000000u) = g_lb.savedDispcnt;
         NDS_REG16(0x04000008u) = g_lb.savedBg0Cnt;
         NDS_REG16(0x0400000Au) = g_lb.savedBg1Cnt;
         NDS_REG16(0x0400000Eu) = g_lb.savedBg3Cnt;
+        NDS_REG32(0x04000010u) = g_lb.savedBg0Ofs;
+        NDS_REG32(0x04000014u) = g_lb.savedBg1Ofs;
     }
 }
 
@@ -1346,11 +1359,14 @@ void WebLobby_Init(void *docDialogPtr) {
         copy_str_safe(g_lb.playerName, sizeof(g_lb.playerName), "Player");
     }
 
-    g_lb.savedDispcnt = NDS_REG32(0x04000000u);
-    g_lb.savedBg0Cnt  = NDS_REG16(0x04000008u);
-    g_lb.savedBg1Cnt  = NDS_REG16(0x0400000Au);
-    g_lb.savedBg3Cnt  = NDS_REG16(0x0400000Eu);
-    g_lb.mainIsCard   = 0;
+    g_lb.savedDispcnt   = NDS_REG32(0x04000000u);
+    g_lb.savedBg0Cnt    = NDS_REG16(0x04000008u);
+    g_lb.savedBg1Cnt    = NDS_REG16(0x0400000Au);
+    g_lb.savedBg3Cnt    = NDS_REG16(0x0400000Eu);
+    g_lb.savedBg0Ofs    = NDS_REG32(0x04000010u);
+    g_lb.savedBg1Ofs    = NDS_REG32(0x04000014u);
+    g_lb.lastLeftHanded = g_IsLeftHanded;
+    g_lb.mainIsCard     = 0;
 
     /* Load general_eu_14.NFTR via TextMgr for exact runtime glyph lookup & metrics */
     tm = AppHeap_AllocObj(0xf8);
@@ -1372,7 +1388,7 @@ void WebLobby_Init(void *docDialogPtr) {
     init_text_palette(main_pal15);
     init_text_palette(sub_pal15);
 
-    /* 1:1 32x24 tile maps for Main BG0/BG1 and Sub BG2/BG3 */
+    /* 1:1 32x24 tile maps for Main BG0/BG1 and Sub BG2/BG3 (clear rows 24..31 cleanly) */
     for (ty = 0; ty < 24; ty++) {
         for (tx = 0; tx < 32; tx++) {
             uint16_t tile = (uint16_t)(ty * 32 + tx);
@@ -1382,11 +1398,18 @@ void WebLobby_Init(void *docDialogPtr) {
             sub_bg2_scr[tile]  = (uint16_t)((15u << 12) | tile);
         }
     }
+    memset(&main_bg1_scr[24 * 32], 0, 8 * 32 * sizeof(uint16_t));
+    memset(&main_bg0_scr[24 * 32], 0, 8 * 32 * sizeof(uint16_t));
+    memset(&sub_bg3_scr[24 * 32],  0, 8 * 32 * sizeof(uint16_t));
+    memset(&sub_bg2_scr[24 * 32],  0, 8 * 32 * sizeof(uint16_t));
 
-    /* Configure Sub BG2 (Text prio 0) + Sub BG3 (Buttons & solid mint header prio 1) */
+    /* Configure Sub BG2 (Text prio 0) + Sub BG3 (Buttons & solid mint header prio 1)
+     * and zero their scroll offsets (native Left-Handed mode leaves VOFS=64). */
     NDS_REG16(0x04001008u) = (uint16_t)((NDS_REG16(0x04001008u) & ~3u) | 2u);
     NDS_REG16(0x0400100Cu) = (uint16_t)((5u << 2) | (5u << 8) | 0u);
     NDS_REG16(0x0400100Eu) = (uint16_t)((3u << 2) | (4u << 8) | 1u);
+    NDS_REG32(0x04001018u) = 0u; /* Sub BG2 HOFS/VOFS = 0 */
+    NDS_REG32(0x0400101Cu) = 0u; /* Sub BG3 HOFS/VOFS = 0 */
     NDS_REG32(0x04001000u) = (NDS_REG32(0x04001000u) & ~0x1F00u) | 0x0D00u;
 
     {
@@ -1455,6 +1478,17 @@ int WebLobby_Update(void *docDialogPtr) {
     if (!g_lb.active) return 0;
 
     NDS_REG32(0x04001000u) = (NDS_REG32(0x04001000u) & ~0x1F00u) | 0x0D00u;
+    NDS_REG32(0x04001018u) = 0u; /* Sub BG2 HOFS/VOFS = 0 */
+    NDS_REG32(0x0400101Cu) = 0u; /* Sub BG3 HOFS/VOFS = 0 */
+    if (g_lb.mainIsCard) {
+        NDS_REG32(0x04000010u) = 0u; /* Main BG0 HOFS/VOFS = 0 */
+        NDS_REG32(0x04000014u) = 0u; /* Main BG1 HOFS/VOFS = 0 */
+    }
+    if (g_lb.lastLeftHanded != g_IsLeftHanded) {
+        g_lb.lastLeftHanded = g_IsLeftHanded;
+        g_lb.headerDirty = 1;
+        g_lb.dirty = 1;
+    }
 
     if (g_lb.pressTimer > 0) {
         g_lb.pressTimer--;
@@ -1642,13 +1676,15 @@ void WebLobby_OpenInvite(const char *roomCode) {
 }
 
 void WebLobby_EnterWaitingRoom(int isLeftHanded) {
-    g_IsLeftHanded = isLeftHanded ? 1u : 0u;
+    uint8_t nextLeft = isLeftHanded ? 1u : 0u;
+    int handedChanged = (g_IsLeftHanded != nextLeft);
+    g_IsLeftHanded = nextLeft;
     g_AppMode = APP_MODE_WIRELESS;
     g_PlayMode = PLAY_MODE_VS_CALC;
     g_lb.pendingOpenAction = 0;
     g_lb.pendingPlayAgainReturn = 1;
 
-    if (g_CurSceneId == SCENE_WIRELESS_VS_HOST && g_lb.active) {
+    if (g_CurSceneId == SCENE_WIRELESS_VS_HOST && g_lb.active && !handedChanged) {
         g_lb.pendingPlayAgainReturn = 0;
         g_lb.subState = LOBBY_SUB_WAITING_ROOM;
         g_lb.headerDirty = 1;
@@ -1663,15 +1699,19 @@ void WebLobby_EnterWaitingRoom(int isLeftHanded) {
 }
 
 void WebLobby_OpenPrivateAction(int action, int questionCount, int isLeftHanded) {
+    uint8_t nextLeft;
+    int handedChanged;
     if (action != 1 && action != 2) return;
+    nextLeft = isLeftHanded ? 1u : 0u;
+    handedChanged = (g_IsLeftHanded != nextLeft);
     WebNet_SetVsQuestionCount(questionCount);
-    g_IsLeftHanded = isLeftHanded ? 1u : 0u;
+    g_IsLeftHanded = nextLeft;
     g_AppMode = APP_MODE_WIRELESS;
     g_PlayMode = PLAY_MODE_VS_CALC;
     g_lb.pendingPlayAgainReturn = 0;
     g_lb.pendingInviteCode[0] = '\0';
 
-    if (g_CurSceneId == SCENE_WIRELESS_VS_HOST && g_lb.active) {
+    if (g_CurSceneId == SCENE_WIRELESS_VS_HOST && g_lb.active && !handedChanged) {
         g_lb.pendingOpenAction = 0;
         if (action == 1) {
             g_lb.subState = LOBBY_SUB_MODE_SELECT;

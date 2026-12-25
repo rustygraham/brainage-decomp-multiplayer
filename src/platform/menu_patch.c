@@ -271,6 +271,11 @@ static int ss_draw_serif_glyph(int x, char ch) {
         ss_ring(x + 17, (CAP + BL) / 2, 15, 22, 8, 17, x + 2, x + 33, CAP, BL + 1);
         return 34;
 
+    case 'Q':
+        ss_ring(x + 17, (CAP + BL) / 2, 15, 22, 8, 17, x + 2, x + 33, CAP, BL + 1);
+        ss_diag_w(x + 18, BL - 10, x + 31, BL + 4, 3, 2);
+        return 34;
+
     case 'A':
         ss_diag_w(x + 16, CAP + 1, x + 5, BL - 1, 2, 3);
         ss_diag_w(x + 16, CAP + 1, x + 27, BL - 1, 3, 3);
@@ -734,8 +739,10 @@ static void set_header_belt_palette(uint8_t palSlot) {
     uint16_t *bg_scr = (uint16_t *)&g_nds_vram[NDS_VRAM_MAIN_BG_OFF + scr_off];
     int txStart = g_IsLeftHanded ? 0 : 28;
     int txEnd   = txStart + 4;
+    int tyStart = g_IsLeftHanded ? 8 : 0;
+    int tyEnd   = tyStart + 24;
     int ty, tx;
-    for (ty = 0; ty < 24; ty++) {
+    for (ty = tyStart; ty < tyEnd; ty++) {
         for (tx = txStart; tx < txEnd; tx++) {
             uint16_t e = bg_scr[ty * 32 + tx];
             bg_scr[ty * 32 + tx] = (uint16_t)((e & 0x0FFFu) | ((uint16_t)(palSlot & 0x0Fu) << 12));
@@ -1019,8 +1026,13 @@ static void wmenu_sub_set_px(void *ctx, int px, int py, uint8_t c) {
     int dx, dy, tx, ty, lx, ly, tile;
     uint8_t *b;
     if (px < 0 || px >= 192 || py < 0 || py >= 256) return;
-    dx = 255 - py;
-    dy = px;
+    if (g_IsLeftHanded != 0) {
+        dx = py;
+        dy = 191 - px;
+    } else {
+        dx = 255 - py;
+        dy = px;
+    }
     tx = dx >> 3;
     ty = dy >> 3;
     lx = dx & 7;
@@ -1349,6 +1361,7 @@ static void wmenu_draw_mode_button(uint8_t *bg3_chr, const uint8_t *com_vram,
 void MenuPatch_DrawWirelessMenu(int pressedIdx, int forceRedraw) {
     static int s_lastPressed = -99;
     static uint32_t s_lastQueueVer = 0xFFFFFFFFu;
+    static uint8_t s_lastLeftHanded = 255u;
     uint16_t *sub_bg3_scr = (uint16_t *)&g_nds_vram[NDS_VRAM_SUB_BG_OFF + WMENU_SUB_BG3_SCR_OFF];
     uint8_t  *sub_bg3_chr = &g_nds_vram[NDS_VRAM_SUB_BG_OFF + WMENU_SUB_BG3_CHR_OFF];
     uint16_t *sub_pal13   = (uint16_t *)&g_nds_pal[0x400 + 13 * 32];
@@ -1362,6 +1375,10 @@ void MenuPatch_DrawWirelessMenu(int pressedIdx, int forceRedraw) {
 
     WebNet_GetQueueCounts(&onlineOk, waits, &qVer);
 
+    if (s_lastLeftHanded != g_IsLeftHanded) {
+        forceRedraw = 1;
+        s_lastLeftHanded = g_IsLeftHanded;
+    }
     if (!forceRedraw && pressedIdx == s_lastPressed && qVer == s_lastQueueVer) return;
     s_lastPressed = pressedIdx;
     s_lastQueueVer = qVer;
@@ -1398,16 +1415,23 @@ void MenuPatch_DrawWirelessMenu(int pressedIdx, int forceRedraw) {
         for (ty = 0; ty < 24; ty++) {
             for (tx = 0; tx < 32; tx++) {
                 uint16_t tile = (uint16_t)(ty * 32 + tx);
-                /* Portrait py=32..95 -> tx=20..27 (heading uses Pal 13).
-                 * Portrait py=96..255 -> tx=0..19: left tiles px=0..79 (ty=0..9) use Pal 13 (ROM glyphs),
-                 * right tiles px=80..191 (ty=10..23) use Pal 14 (NFTR pills & status labels). */
-                uint16_t palSlot = (tx < 20 && ty >= 10) ? 14u : 13u;
+                /* Portrait py=32..95 uses Pal 13 (heading).
+                 * Portrait py=96..255: left tiles px=0..79 use Pal 13 (ROM glyphs),
+                 * right tiles px=80..191 use Pal 14 (NFTR pills & status labels).
+                 * Right-Handed: py>=96 -> tx<20, px>=80 -> ty>=10.
+                 * Left-Handed:  py>=96 -> tx>=12, px>=80 -> ty<14. */
+                uint16_t palSlot = g_IsLeftHanded
+                    ? ((tx >= 12 && ty < 14) ? 14u : 13u)
+                    : ((tx < 20 && ty >= 10) ? 14u : 13u);
                 sub_bg3_scr[tile] = (uint16_t)((palSlot << 12) | tile);
             }
         }
-        /* Keep Sub BG0 (mint header belt) at prio 2 behind Sub BG3 at prio 1 */
+        memset(&sub_bg3_scr[24 * 32], 0, 8 * 32 * sizeof(uint16_t));
+        /* Keep Sub BG0 (mint header belt) at prio 2 behind Sub BG3 at prio 1
+         * and zero Sub BG3 scroll offsets (Left-Handed native sets VOFS=64). */
         NDS_REG16(0x04001008u) = (uint16_t)((NDS_REG16(0x04001008u) & ~3u) | 2u);
         NDS_REG16(0x0400100Eu) = (uint16_t)((3u << 2) | (4u << 8) | 1u);
+        NDS_REG32(0x0400101Cu) = 0u;
     }
 
     /* Leave py=0..31 transparent (so native End/More mint header belt shines cleanly);

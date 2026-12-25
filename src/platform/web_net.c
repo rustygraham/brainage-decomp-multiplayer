@@ -115,6 +115,14 @@ void WebNet_SetOnlineMode(int enabled) {
     g_net.onlineActive = enabled ? 1 : 0;
     if (!g_net.onlineActive) {
         g_net.dnfGraceSec = -1;
+        g_WhCommDisconnectFlag = 0;
+        if (g_WhCommCtx) {
+            g_WhCommCtx->mode = 0;
+            g_WhCommCtx->aid = -1;
+            g_WhCommCtx->abortFlag = 0;
+            g_WhCommCtx->recvMask = 0;
+            g_WhCommCtx->usingWhBitmap = 0;
+        }
     }
 }
 
@@ -493,6 +501,7 @@ typedef struct ScoreboardState {
     uint32_t lastDrawnVer;
     int      lastDrawnPage;
     int      lastAllDone;
+    uint8_t  lastLeftHanded;
 } ScoreboardState;
 
 static ScoreboardState g_sb;
@@ -767,6 +776,11 @@ static void sb_redraw(int allFinished) {
         NDS_REG16(0x0400100Au) = (uint16_t)((NDS_REG16(0x0400100Au) & ~3u) | 3u); /* Sub BG1 prio 3 */
         NDS_REG16(0x0400100Cu) = (uint16_t)((5u << 2) | (5u << 8) | 0u);          /* Sub BG2: Text prio 0 */
         NDS_REG16(0x0400100Eu) = (uint16_t)((3u << 2) | (4u << 8) | 1u);          /* Sub BG3: Buttons prio 1 */
+        /* Zero scroll offsets on our custom 1:1 32x24 BG layers (Left-Handed native sets VOFS=64) */
+        NDS_REG32(0x04000010u) = 0u; /* Main BG0 HOFS/VOFS = 0 */
+        NDS_REG32(0x04000014u) = 0u; /* Main BG1 HOFS/VOFS = 0 */
+        NDS_REG32(0x04001018u) = 0u; /* Sub BG2 HOFS/VOFS = 0 */
+        NDS_REG32(0x0400101Cu) = 0u; /* Sub BG3 HOFS/VOFS = 0 */
     }
 
     /* Sub-header strip with clean 2px white gap below mint header belt (py = 33..52) */
@@ -937,9 +951,10 @@ static void sb_redraw(int allFinished) {
         sb_sub_fill_rect(gx + 0, cy + 3, 2, 1, 6);
     }
 
-    g_sb.lastDrawnVer  = g_net.rosterVersion;
-    g_sb.lastDrawnPage = g_sb.page;
-    g_sb.lastAllDone   = allFinished;
+    g_sb.lastDrawnVer   = g_net.rosterVersion;
+    g_sb.lastDrawnPage  = g_sb.page;
+    g_sb.lastAllDone    = allFinished;
+    g_sb.lastLeftHanded = g_IsLeftHanded;
 }
 
 void WebNetScoreboard_Init(void) {
@@ -1005,13 +1020,27 @@ void WebNetScoreboard_Init(void) {
             sub_bg2_scr[tile] = (uint16_t)((15u << 12) | tile);
         }
     }
+    memset(&bg1_scr[24 * 32],     0, 8 * 32 * sizeof(uint16_t));
+    memset(&bg0_scr[24 * 32],     0, 8 * 32 * sizeof(uint16_t));
+    memset(&sub_bg3_scr[24 * 32], 0, 8 * 32 * sizeof(uint16_t));
+    memset(&sub_bg2_scr[24 * 32], 0, 8 * 32 * sizeof(uint16_t));
+    NDS_REG32(0x04000010u) = 0u; /* Main BG0 HOFS/VOFS = 0 */
+    NDS_REG32(0x04000014u) = 0u; /* Main BG1 HOFS/VOFS = 0 */
+    NDS_REG32(0x04001018u) = 0u; /* Sub BG2 HOFS/VOFS = 0 */
+    NDS_REG32(0x0400101Cu) = 0u; /* Sub BG3 HOFS/VOFS = 0 */
 
     g_sb.active = 1;
+    g_sb.lastLeftHanded = g_IsLeftHanded;
     sb_redraw(0);
 }
 
 void WebNetScoreboard_Update(int touchFlipTriggered, uint16_t padTriggered, int allFinished) {
     if (!g_sb.active) return;
+
+    NDS_REG32(0x04000010u) = 0u;
+    NDS_REG32(0x04000014u) = 0u;
+    NDS_REG32(0x04001018u) = 0u;
+    NDS_REG32(0x0400101Cu) = 0u;
 
     if (g_sb.totalPages > 1) {
         /* Flip page on touch toggle, D-pad Left/Right/Up/Down, or L/R shoulders */
@@ -1024,7 +1053,8 @@ void WebNetScoreboard_Update(int touchFlipTriggered, uint16_t padTriggered, int 
 
     if (g_sb.lastDrawnVer != g_net.rosterVersion ||
         g_sb.lastDrawnPage != g_sb.page ||
-        g_sb.lastAllDone != allFinished) {
+        g_sb.lastAllDone != allFinished ||
+        g_sb.lastLeftHanded != g_IsLeftHanded) {
         sb_redraw(allFinished);
     }
 }
