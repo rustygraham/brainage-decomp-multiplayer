@@ -196,6 +196,15 @@ body {
   background-color: var(--mat);
   background-image: radial-gradient(125% 95% at 50% 42%, transparent 56%, var(--vignette) 100%);
   transition: background-color var(--dur-3) var(--ease-out);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input, textarea, [contenteditable="true"], .trap-details pre, .fs-log {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
 
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -331,6 +340,12 @@ h1, h2, h3, p { margin: 0; }
 #btn-sound[aria-pressed="false"] { color: var(--ink-3); }
 
 /* Unified press-and-hold quickbar buttons (Sound, Feedback, Handedness, Settings) */
+.player-chrome,
+.qb-hold-wrap,
+.hand-btn-wrap {
+  touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
 .qb-hold-wrap,
 .hand-btn-wrap { position: relative; display: inline-flex; }
 .icon-btn--hold,
