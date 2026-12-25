@@ -27,6 +27,7 @@ extern int32_t  g_PlayMode;
 extern int32_t  g_CurSceneId;
 extern uint8_t  g_IsLeftHanded;
 extern int32_t  g_FadeMode;
+extern int32_t  g_FadeDirection;
 extern void    *Audio_PlaySfx(int32_t sfx);
 
 /* ---- Anchor Modes & Layout Constants ---- */
@@ -80,10 +81,10 @@ static void ensure_palettes(void) {
     g_txt_pal[1]  = q_rgb(152, 164, 158);
     g_txt_pal[2]  = q_rgb(84, 94, 88);
     g_txt_pal[3]  = q_rgb(28, 34, 30);
-    /* QR_GREEN: rich forest / emerald green */
-    g_txt_pal[4]  = q_rgb(126, 200, 156);
-    g_txt_pal[5]  = q_rgb(48, 154, 92);
-    g_txt_pal[6]  = q_rgb(12, 116, 56);
+    /* QR_GREEN: exact Calc. Battle Title button emerald green (#009C39) & mint AA ramp */
+    g_txt_pal[4]  = q_rgb(140, 231, 181);
+    g_txt_pal[5]  = q_rgb(57, 181, 107);
+    g_txt_pal[6]  = q_rgb(0, 156, 57);
     /* QR_WHITE: crisp white on emerald/crimson buttons */
     g_txt_pal[7]  = q_rgb(212, 236, 224);
     g_txt_pal[8]  = q_rgb(240, 250, 245);
@@ -114,6 +115,7 @@ typedef struct GameQueueState {
     int      tabY;           /* Persistent right-edge tab Y [Q_TAB_MIN_Y..Q_TAB_MAX_Y], default Q_TITLE_Y (3) */
     int      slidePhase;     /* 0 = Title button, 1..Q_SLIDE_MAX-1 = sliding right & morphing, Q_SLIDE_MAX = docked right tab */
     int      wasTitleReady;  /* 1 once SCENE_TITLE finished fade-in (distinguishes fade-out from boot fade-in) */
+    int      titleIdleFrames;/* consecutive idle (g_FadeMode==0) frames on SCENE_TITLE before allowing slide-out */
     int      phase;
     int      questionCount;
     int      playerCount;
@@ -429,7 +431,32 @@ typedef struct DrawCtx {
     int      clipMinY;
     int      clipMaxY;
     int      alpha256; /* 0 or >=256 = opaque; 1..255 = alpha blend over existing pixel */
+    uint16_t masterBright; /* Optional DS MASTER_BRIGHT register applied during Title fade-in */
 } DrawCtx;
+
+static inline uint16_t q_apply_master_bright(uint16_t c, uint16_t mb) {
+    uint32_t mode = (mb >> 14) & 3u;
+    uint32_t factor = mb & 0x1Fu;
+    uint32_t r, g, b;
+    if (mode == 0u || factor == 0u) return c;
+    if (factor > 16u) factor = 16u;
+    r = c & 0x1Fu;
+    g = (c >> 5) & 0x1Fu;
+    b = (c >> 10) & 0x1Fu;
+    if (mode == 1u) {
+        r += ((31u - r) * factor) >> 4;
+        g += ((31u - g) * factor) >> 4;
+        b += ((31u - b) * factor) >> 4;
+    } else if (mode == 2u) {
+        r -= (r * factor) >> 4;
+        g -= (g * factor) >> 4;
+        b -= (b * factor) >> 4;
+    }
+    if (r > 31u) r = 31u;
+    if (g > 31u) g = 31u;
+    if (b > 31u) b = 31u;
+    return (uint16_t)(r | (g << 5) | (b << 10));
+}
 
 static inline void fb_put_px_alpha(uint8_t *fb, int px, int py, uint16_t rgb555, int alpha256) {
     int dx, dy;
@@ -462,6 +489,9 @@ static inline void q_put_px_ctx(DrawCtx *dc, int isMain, int px, int py, uint16_
     if (dc->useClip &&
         (px < dc->clipMinX || px > dc->clipMaxX || py < dc->clipMinY || py > dc->clipMaxY)) {
         return;
+    }
+    if (dc->masterBright != 0u) {
+        rgb555 = q_apply_master_bright(rgb555, dc->masterBright);
     }
     fb_put_px_alpha(isMain ? dc->fbMain : dc->fbSub, px, py, rgb555, dc->alpha256);
 }
@@ -712,13 +742,14 @@ static void render_queue_pill_colors(int onlineOk, int totalWaiting, int pulse,
         *outRamp    = QR_RED;
     } else if (g_q.phase == QUI_PHASE_QUEUED || g_q.phase == QUI_PHASE_CONNECTING ||
                totalWaiting >= 1) {
-        *outFill    = q_rgb(16, 162, 78);
-        *outBorder  = q_rgb(12, 118, 56);
+        *outFill    = q_rgb(0, 156, 57);     /* Exact Calc. Battle emerald (#009C39) */
+        *outBorder  = q_rgb(16, 132, 57);    /* Exact Calc. Battle deep green (#108439) */
         *outInnerHi = q_rgb(255, 255, 255);
         *outRamp    = QR_WHITE;
     } else {
-        *outFill    = q_rgb(232, 252, 242);
-        *outBorder  = q_rgb(12, 118, 56);
+        /* Exact Calc. Battle Title button palette: mint fill (#BDFFE7), soft green border (#63BD8C), emerald text (#009C39) */
+        *outFill    = q_rgb(189, 255, 231);
+        *outBorder  = q_rgb(99, 189, 140);
         *outInnerHi = 0xFFFFu;
         *outRamp    = (onlineOk == 0) ? QR_MUTED : QR_GREEN;
     }
@@ -805,8 +836,8 @@ static void render_rigid_tab_content(DrawCtx *dc, int x, int y, int h, int tabW,
         int ueW = WebUi_MeasureTextShared("ueue");
         int advQ = qw - ueW;
         int suffixAlpha = 256;
-        uint16_t sigLit = (onlineOk == 0) ? q_rgb(150, 162, 156) : q_rgb(16, 162, 78);
-        uint16_t sigDim = q_rgb(189, 204, 196);
+        uint16_t sigLit = (onlineOk == 0) ? q_rgb(150, 162, 156) : q_rgb(0, 156, 57);
+        uint16_t sigDim = q_rgb(140, 231, 181);
 
         /* Always crisp opaque 'Q' at x+6 (lands optically centered inside 22px docked tab) */
         WebUi_DrawTextShared(q_nftr_set_px, dc, x + 6, pyTop, "Q", txtRamp);
@@ -1585,16 +1616,25 @@ static void step_slide_animation(int anchor) {
     int target;
     if (anchor == ANCHOR_HIDDEN) {
         g_q.wasTitleReady = 0;
+        g_q.titleIdleFrames = 0;
         g_q.slidePhase = 0;
         return;
     }
     if (anchor == ANCHOR_TITLE_HEADER) {
         if (g_FadeMode == 0) {
-            g_q.wasTitleReady = 1;
+            if (g_q.titleIdleFrames < 4) {
+                g_q.titleIdleFrames++;
+            }
+            if (g_q.titleIdleFrames >= 3) {
+                g_q.wasTitleReady = 1;
+            }
+        } else if (g_FadeDirection != 0) {
+            /* Fading IN to Title (e.g., startup from Caution/Logos): NEVER slide out! */
+            g_q.titleIdleFrames = 0;
         }
-        /* When tapping Quick Play / Daily Training / Sudoku on Title (fade-out after Title
-         * was ready), begin sliding smoothly straight right into the right-edge tab! */
-        if (g_q.tabInGame && g_q.wasTitleReady && g_FadeMode != 0 &&
+        /* Only slide smoothly right into the persistent Q tab when fading OUT of Title
+         * (g_FadeDirection == 0) after Title has settled into its interactive idle state. */
+        if (g_q.tabInGame && g_q.wasTitleReady && g_FadeMode != 0 && g_FadeDirection == 0 &&
             g_AppMode != APP_MODE_WIRELESS && g_PlayMode != PLAY_MODE_VS_CALC) {
             target = Q_SLIDE_MAX;
         } else {
@@ -1603,6 +1643,7 @@ static void step_slide_animation(int anchor) {
     } else {
         /* ANCHOR_RIGHT_TAB: finish sliding smoothly into the right-edge tab */
         g_q.wasTitleReady = 0;
+        g_q.titleIdleFrames = 0;
         target = Q_SLIDE_MAX;
     }
 
@@ -1809,18 +1850,27 @@ int GameQueueUi_HandleInput(uint16_t *touchX, uint16_t *touchY, uint16_t *touchD
 void GameQueueUi_CompositeFrame(uint8_t *fbMain, uint8_t *fbSub) {
     DrawCtx dc;
     int anchor;
+    int mainOnTop;
 
     if (!fbMain || !fbSub || is_always_forbidden_scene()) return;
     anchor = compute_anchor_kind();
     if (anchor == ANCHOR_HIDDEN && !g_q.open && g_q.phase != QUI_PHASE_MATCH_FOUND) return;
-    /* Allow slide animation to render cleanly during transitions; hide only on non-animating fades */
-    if (g_FadeMode != 0 && !g_q.open && anchor == ANCHOR_TITLE_HEADER && !g_q.tabInGame) return;
 
     ensure_palettes();
     memset(&dc, 0, sizeof(dc));
-    dc.fbMain = fbMain;
-    dc.fbSub  = fbSub;
+    /* Route through REG_POWCNT1 (bit 15 = Display Swap) so dc.fbSub ALWAYS targets the
+     * physical touch screen and dc.fbMain ALWAYS targets the physical display screen,
+     * even in scenes like zoomed-in Sudoku that call GX_SetDispSelect(0)! */
+    mainOnTop = (NDS_REG16(0x04000304u) & 0x8000u) != 0u;
+    dc.fbMain = mainOnTop ? fbMain : fbSub;
+    dc.fbSub  = mainOnTop ? fbSub  : fbMain;
     dc.isMain = 0;
+    /* Sync Title fade brightness on initial entry & fade-in (or fade-out in Menu-Only mode)
+     * so Queue fades seamlessly alongside the native Title buttons with zero 1-frame flash. */
+    if (!g_q.open && anchor == ANCHOR_TITLE_HEADER &&
+        (!g_q.wasTitleReady || (g_FadeMode != 0 && (g_FadeDirection != 0 || !g_q.tabInGame)))) {
+        dc.masterBright = NDS_REG16(mainOnTop ? 0x0400106Cu : 0x0400006Cu);
+    }
 
     if (g_q.open) {
         render_open_main_card(&dc);

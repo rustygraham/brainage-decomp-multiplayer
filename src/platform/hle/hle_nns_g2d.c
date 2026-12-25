@@ -779,14 +779,34 @@ RenderInt NNS_G2dEntryOamManagerAffine(PanelManager *mgr_ptr, RenderMatrix *mtx)
 }
 
 void NNS_G2dSetOamManagerAffine(int mgr_ptr, RenderMatrix *mtx, uint32_t idx) {
-    OamMgrState *m = find_oam_mgr((void *)(uintptr_t)mgr_ptr);
-    if (!m || !mtx || idx >= 32u) {
+    int i;
+    if (!mtx || idx >= 32u) {
         return;
     }
-    m->oam_buf[(idx * 4 + 0) * 4 + 3] = (uint16_t)(mtx->m00 >> 4);
-    m->oam_buf[(idx * 4 + 1) * 4 + 3] = (uint16_t)(mtx->m01 >> 4);
-    m->oam_buf[(idx * 4 + 2) * 4 + 3] = (uint16_t)(mtx->m10 >> 4);
-    m->oam_buf[(idx * 4 + 3) * 4 + 3] = (uint16_t)(mtx->m11 >> 4);
+    /* NitroSystem NNS_G2dSetOamManagerAffine takes engine type (0 = Main, 1 = Sub)
+     * as its first argument (matching ARM9 func_02089718), updating that engine's
+     * shared OAM affine buffer. Support direct manager-pointer callers as fallback. */
+    if (mgr_ptr == 0 || mgr_ptr == 1) {
+        for (i = 0; i < MAX_OAM_MGRS; i++) {
+            if (g_oam_mgrs[i].in_use && g_oam_mgrs[i].engine == (uint32_t)mgr_ptr) {
+                g_oam_mgrs[i].oam_buf[(idx * 4u + 0u) * 4u + 3u] = (uint16_t)(mtx->m00 >> 4);
+                g_oam_mgrs[i].oam_buf[(idx * 4u + 1u) * 4u + 3u] = (uint16_t)(mtx->m01 >> 4);
+                g_oam_mgrs[i].oam_buf[(idx * 4u + 2u) * 4u + 3u] = (uint16_t)(mtx->m10 >> 4);
+                g_oam_mgrs[i].oam_buf[(idx * 4u + 3u) * 4u + 3u] = (uint16_t)(mtx->m11 >> 4);
+            }
+        }
+        return;
+    }
+    {
+        OamMgrState *m = find_oam_mgr((void *)(uintptr_t)mgr_ptr);
+        if (!m) {
+            return;
+        }
+        m->oam_buf[(idx * 4u + 0u) * 4u + 3u] = (uint16_t)(mtx->m00 >> 4);
+        m->oam_buf[(idx * 4u + 1u) * 4u + 3u] = (uint16_t)(mtx->m01 >> 4);
+        m->oam_buf[(idx * 4u + 2u) * 4u + 3u] = (uint16_t)(mtx->m10 >> 4);
+        m->oam_buf[(idx * 4u + 3u) * 4u + 3u] = (uint16_t)(mtx->m11 >> 4);
+    }
 }
 
 void NNS_G2dEntryOamManagerOam(PanelManager *mgr_ptr, RenderEntry *entries, RenderInt count) {
@@ -828,12 +848,21 @@ void NNS_G2dApplyOamManagerToHW(void *mgr_ptr) {
     }
 }
 
+static const int16_t k_g2d_oam_w[3][4] = {
+    {  8, 16, 32, 64 },
+    { 16, 32, 32, 64 },
+    {  8,  8, 16, 32 }
+};
+static const int16_t k_g2d_oam_h[3][4] = {
+    {  8, 16, 32, 64 },
+    {  8,  8, 16, 32 },
+    { 16, 32, 32, 64 }
+};
+
 int32_t NNS_G2dMakeCellToOams(RenderEntry *out, int max_out, void *cell_ptr, RenderMatrix *mtx, RenderPosition *pos, int32_t aff_idx, int32_t double_aff) {
     NnsCellData8 *cell = (NnsCellData8 *)cell_ptr;
     const uint16_t *src_oams;
     int32_t count, i;
-    int32_t px = pos ? (pos->x >> 12) : 0;
-    int32_t py = pos ? (pos->y >> 12) : 0;
 
     if (!out || max_out <= 0 || !cell || !cell->pOamArray) {
         return 0;
@@ -849,18 +878,59 @@ int32_t NNS_G2dMakeCellToOams(RenderEntry *out, int max_out, void *cell_ptr, Ren
         uint16_t attr1 = src_oams[i * 3 + 1];
         uint16_t attr2 = src_oams[i * 3 + 2];
 
-        int32_t oy = (int8_t)(attr0 & 0xFFu);
-        int32_t ox = (int32_t)(attr1 & 0x1FFu);
-        if (ox >= 256) ox -= 512;
+        if (mtx != 0 || pos != 0) {
+            int32_t ox = (int32_t)(attr1 & 0x1FFu);
+            int32_t oy = (int32_t)(int8_t)(attr0 & 0xFFu);
+            int32_t tx, ty;
 
-        uint32_t ny = (uint32_t)(py + oy) & 0xFFu;
-        uint32_t nx = (uint32_t)(px + ox) & 0x1FFu;
+            if (ox > 0xFF) {
+                ox |= ~0xFF;
+            }
+            tx = ox << 12;
+            ty = oy << 12;
 
-        attr0 = (uint16_t)((attr0 & 0xFF00u) | ny);
-        attr1 = (uint16_t)((attr1 & 0xFE00u) | nx);
-        if (mtx && aff_idx >= 0) {
-            attr0 = (uint16_t)((attr0 & ~0x0300u) | (double_aff ? 0x0300u : 0x0100u));
-            attr1 = (uint16_t)((attr1 & ~0x3E00u) | (((uint32_t)aff_idx & 0x1Fu) << 9));
+            if (mtx != 0 && aff_idx >= 0) {
+                uint32_t shape = (attr0 >> 14) & 3u;
+                uint32_t size  = (attr1 >> 14) & 3u;
+                int32_t w = (shape < 3u) ? (int32_t)k_g2d_oam_w[shape][size] : 0;
+                int32_t h = (shape < 3u) ? (int32_t)k_g2d_oam_h[shape][size] : 0;
+                int32_t halfW = w >> 1;
+                int32_t halfH = h >> 1;
+                int32_t ntx, nty;
+
+                if ((attr0 & 0x0300u) == 0x0300u) {
+                    tx += halfW << 12;
+                    ty += halfH << 12;
+                }
+
+                ntx = (int32_t)((((int64_t)mtx->m10 * (int64_t)ty + 0x1000LL) + (int64_t)mtx->m00 * (int64_t)tx) >> 12);
+                nty = (int32_t)((((int64_t)mtx->m11 * (int64_t)ty + 0x1000LL) + (int64_t)mtx->m01 * (int64_t)tx) >> 12);
+                tx = ntx;
+                ty = nty;
+
+                attr0 = (uint16_t)((attr0 & ~0x0300u) | (double_aff ? 0x0300u : 0x0100u));
+                attr1 = (uint16_t)((attr1 & ~0x3E00u) | (((uint32_t)aff_idx & 0x1Fu) << 9));
+
+                tx += -(halfW << 12) + mtx->m00 * halfW + mtx->m10 * halfH;
+                ty += -(halfH << 12) + mtx->m01 * halfW + mtx->m11 * halfH;
+
+                if (double_aff) {
+                    tx -= halfW << 12;
+                    ty -= halfH << 12;
+                }
+            }
+
+            if (pos != 0) {
+                tx += pos->x;
+                ty += pos->y;
+            }
+
+            {
+                uint32_t nx = (uint32_t)((tx + 0x800) >> 12) & 0x1FFu;
+                uint32_t ny = (uint32_t)((ty + 0x800) >> 12) & 0xFFu;
+                attr0 = (uint16_t)((attr0 & 0xFF00u) | ny);
+                attr1 = (uint16_t)((attr1 & 0xFE00u) | nx);
+            }
         }
 
         out[i].a.raw = (uint32_t)attr0 | ((uint32_t)attr1 << 16);
